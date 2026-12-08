@@ -1,0 +1,38 @@
+diff --git a/src/graphics/d3d_noring.cpp b/src/graphics/d3d_noring.cpp
+index 280ef391..7318a0be 100644
+--- a/src/graphics/d3d_noring.cpp
++++ b/src/graphics/d3d_noring.cpp
+@@ -78,6 +78,11 @@ REXCVAR_DEFINE_INT32(gpu_d3d_noring_ops, 1, "GPU/Native",
+ REXCVAR_DEFINE_UINT64(gpu_d3d_noring_shared, 0, "GPU/Native",
+                       "Session 87 (D3D layer stage 2): the address of the game exe's D3dNoringShared block (set by the exe; "
+                       "do not set by hand)");
++// Per game (UFC 3 port): the guest scene-timing begin / end callbacks; 0 = the game has none (never matches). Defaults: WWE 2K14.
++REXCVAR_DEFINE_UINT32(gpu_d3d_scene_begin_cb, 0x82C16978u, "GPU/Native",
++                      "Guest address of the scene-timing begin callback the no-ring queue tracks (0 = none). Default: WWE 2K14");
++REXCVAR_DEFINE_UINT32(gpu_d3d_scene_end_cb, 0x82C16980u, "GPU/Native",
++                      "Guest address of the scene-timing end callback the no-ring queue tracks (0 = none). Default: WWE 2K14");
+ // wwe2k14 patch (Session 92, M4a): the owned front end's latch, a bit mask. 0 = off (this file behaves as before; nothing is decoded).
+ REXCVAR_DEFINE_UINT32(gpu_d3d_owned_front, 0, "GPU/Native",
+                       "Session 92 (M4a): bit 0 = the record decoder runs as a SHADOW (the queue's items are decoded into typed state and compared with the "
+@@ -200,7 +205,7 @@ struct GateStats {
+   uint64_t presents_gated = 0, presents_held = 0, presents_not_held = 0, published_at_release = 0, presents_run = 0;
+ } g_gs;
+ bool g_scene_open = false;  // (M5c, G1) between a scene-timing begin and end item (0x82C16978 / 0x82C16980); command thread only
+-constexpr uint32_t kSceneBeginCb = 0x82C16978u, kSceneEndCb = 0x82C16980u;
++// (kSceneBeginCb / kSceneEndCb: now the cvars gpu_d3d_scene_begin_cb / gpu_d3d_scene_end_cb, defined at the top)
+ bool GateOn() { return REXCVAR_GET(gpu_d3d_pace_gate) && D3dNoringSyncEventsOn(); }
+ 
+ // Stage 2c: packets by value (record tokens, the present's words) are copied into an arena of guest physical memory of ours and
+@@ -832,9 +837,10 @@ bool CommandProcessor::D3dNoringExecute(uint32_t kind, const uint32_t* f, const
+       }
+       if (kind == kNrSceneTiming) {  // (M5c, G1) the scene's open / closed state; a deferred publish goes out when the scene ends
+         const uint32_t cb = f[fld::kIntCallback];
+-        if (cb == kSceneBeginCb) {
++        const uint32_t begin_cb = REXCVAR_GET(gpu_d3d_scene_begin_cb), end_cb = REXCVAR_GET(gpu_d3d_scene_end_cb);
++        if (begin_cb && cb == begin_cb) {
+           g_scene_open = true;
+-        } else if (cb == kSceneEndCb) {
++        } else if (end_cb && cb == end_cb) {
+           g_scene_open = false;
+           if (ui::Presenter::GuestOutputPublishHeld() && !g_gate.open.load(std::memory_order_relaxed)) {
+             D3dNoringFlushHeldPublish();

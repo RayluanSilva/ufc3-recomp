@@ -1,0 +1,33 @@
+diff --git a/src/graphics/vulkan/native/d3d_copy_records.cpp b/src/graphics/vulkan/native/d3d_copy_records.cpp
+index 97be44e9..7e123139 100644
+--- a/src/graphics/vulkan/native/d3d_copy_records.cpp
++++ b/src/graphics/vulkan/native/d3d_copy_records.cpp
+@@ -47,6 +47,15 @@ REXCVAR_DEFINE_BOOL(gpu_d3d_copy_clear_hold, false, "GPU/Native",
+                     "when it can; off (default): every record clear is drawn the library's way (registers + its clear shaders + "
+                     "IssueDraw), counted as clear_stock");
+ 
++// ufc3 patch (per-game constant): the guest addresses of the library's clear shaders (read from the image by the record clear).
++// Defaults = WWE 2K14's (0x82082A38 / 0x82082A10), so 2K14 is unchanged; another title sets its own from code before the first clear.
++REXCVAR_DEFINE_INT32(gpu_d3d_clear_vs_address, int32_t(0x82082A38u), "GPU/Native",
++                     "Per-game constant: guest address of the D3D library's clear vertex shader (27 dwords) the record clear loads. "
++                     "Default = WWE 2K14 0x82082A38; set by the game exe (as a signed 32-bit number), not a user setting");
++REXCVAR_DEFINE_INT32(gpu_d3d_clear_ps_address, int32_t(0x82082A10u), "GPU/Native",
++                     "Per-game constant: guest address of the D3D library's clear pixel shader (9 dwords) the record clear loads. "
++                     "Default = WWE 2K14 0x82082A10; set by the game exe (as a signed 32-bit number), not a user setting");
++
+ static uint64_t g_boot_clears = 0;  // (Session 92, M2d: clears made before the native renderer was ever enabled - counted apart from clear_stock)
+ 
+ REXCVAR_DEFINE_INT32(gpu_d3d_copy_abi, rex::graphics::kD3dCopyAbi, "GPU/Native",
+@@ -185,8 +194,10 @@ bool D3dCopyAccess::ClearStock(VulkanCommandProcessor& cp, const uint32_t* s, ui
+     return false;
+   }
+   // The library's clear shaders, read from the image (guest byte order, as IM_LOAD_IMMEDIATE carries them).
+-  constexpr uint32_t kVertexShaderAddress = 0x82082A38u, kVertexShaderDwords = 27;
+-  constexpr uint32_t kPixelShaderAddress = 0x82082A10u, kPixelShaderDwords = 9;
++  // (ufc3 patch: the addresses are per-game cvars, defaults = 2K14's 0x82082A38 / 0x82082A10.)
++  const uint32_t kVertexShaderAddress = uint32_t(REXCVAR_GET(gpu_d3d_clear_vs_address));
++  const uint32_t kPixelShaderAddress = uint32_t(REXCVAR_GET(gpu_d3d_clear_ps_address));
++  constexpr uint32_t kVertexShaderDwords = 27, kPixelShaderDwords = 9;
+   std::vector<uint32_t> vs_words(kVertexShaderDwords), ps_words(kPixelShaderDwords);
+   std::memcpy(vs_words.data(), cp.memory_->TranslateVirtual<const uint8_t*>(kVertexShaderAddress), kVertexShaderDwords * 4);
+   std::memcpy(ps_words.data(), cp.memory_->TranslateVirtual<const uint8_t*>(kPixelShaderAddress), kPixelShaderDwords * 4);

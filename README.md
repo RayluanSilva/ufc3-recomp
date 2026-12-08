@@ -1,0 +1,41 @@
+# ufc3-recomp
+
+Port de **UFC Undisputed 3** (Xbox 360) para **Android (arm64)** por recompilação estática com o
+[ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), com renderização em Vulkan.
+
+Este repositório contém **apenas o código do port**. Ele **não inclui** nenhum arquivo do jogo, nem o código
+gerado a partir do executável. Para usar, você precisa da sua própria cópia legal do jogo.
+
+## O que tem aqui
+
+| Pasta | Conteúdo |
+|---|---|
+| `src/` | Código do port: hooks do jogo, resolução abaixo de 720p, 30/60 fps por tela, sombras, navegação por telas, DLC, estatísticas |
+| `android/` | App Android: launcher (opções), atividade do jogo, controles na tela (2 esquemas: luta e menus/telas) |
+| `tools/android/` | Scripts de build (jogo, APK) e gerador da skin dos botões (`make_skin.py`) |
+| `config/` | Dicas para o codegen do ReXGlue |
+| `patches/rexglue-sdk.patch` | Alterações feitas no SDK (Android, áudio, Vulkan, diagnósticos) |
+| `thirdparty/libadrenotools` | Submódulo: drivers Vulkan customizados (Adreno) |
+
+## O que NÃO está incluído
+
+- `default.xex` e a pasta `DAT` do jogo (coloque em `game_data/extracted/`)
+- `generated/` (código C++ gerado do executável: rode o codegen localmente)
+- Capa do jogo (`android/assets/cover.jpg`, `android/icon.png`): opcional; sem ela o build gera um ícone simples
+- Chave de assinatura (`android/ufc3-debug.jks`): o build cria uma chave de debug automaticamente
+
+## Build (Windows, para Android)
+
+1. Clone com submódulos: `git clone --recursive https://github.com/RayluanSilva/ufc3-recomp`
+2. SDK: clone o `rexglue-sdk` no commit base `f5337cd` em `../toolchain/rexglue-sdk-src` e aplique
+   `git apply patches/rexglue-sdk.patch`
+3. Toolchain em `../toolchain/` (LLVM, CMake, Ninja, Android NDK r29, JDK, build-tools) e build do SDK:
+   `toolchain/build_sdk_android.ps1`
+4. Jogo em `game_data/extracted/` (pasta com `default.xex` e `DAT/`) e codegen do ReXGlue com `ufc3_manifest.toml`
+5. `tools/android/build_game_android.ps1` e depois `tools/android/build_apk.ps1 -Install`
+6. Copie os arquivos do jogo para o aparelho com `tools/android/push_game.ps1`
+
+## Licença
+
+O código do port segue a licença BSD 3-Clause em `LICENSE-wwe2k14-recomp.txt` (base vinda do port de WWE 2K14/2K15).
+UFC Undisputed 3 e suas marcas pertencem aos respectivos donos; este projeto não é afiliado a eles.

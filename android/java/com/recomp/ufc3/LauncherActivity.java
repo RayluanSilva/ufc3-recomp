@@ -1,0 +1,812 @@
+package com.recomp.ufc3;
+
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.text.TextUtils;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+// UFC Undisputed 3: the launcher (the app's entry point; the game runs in its own process, GameActivity ":game").
+// Same pages and choices as the WWE 2K15 port's launcher (recovered from its APK, 2026-12-07), minus what is WWE-only;
+// what the UFC 3 port does not have yet is listed on GRÁFICOS under "AINDA NÃO DISPONÍVEL NO UFC 3".
+// Files (Android/data/com.recomp.ufc3/files): game/ (or a chosen .iso), dlc/, user/ (saves), snapshots/,
+// touch_layout.txt, logs/.
+public class LauncherActivity extends Activity {
+    static final String TAG = "ufc3";
+    static final String PREFS = "opcoes";
+    static final String EXTRA_FPS = "com.recomp.ufc3.FPS", EXTRA_REFRESH = "com.recomp.ufc3.REFRESH";
+    static final String EXTRA_ARGS = "com.recomp.ufc3.ARGS", EXTRA_GAME_URI = "com.recomp.ufc3.GAME_URI",
+            EXTRA_TOUCH = "com.recomp.ufc3.TOUCH", EXTRA_NO_AUTOSTART = "no_autostart";
+    private static final int REQ_GAME = 1, REQ_DLC = 2, REQ_EXPORT = 3, REQ_IMPORT = 4, REQ_DRIVER = 5;
+    private static final int RED = 0xFFD7141A, BG = 0xFF0E0E10, CARD = 0xFF1A1A1E, TEXT = 0xFFF2F2F2, DIM = 0xFF9A9AA2;
+    private static final String[] PAGES = {"ARQUIVOS DO JOGO", "GRÁFICOS", "CONTROLES NA TELA", "DLC", "SAVES"};
+
+    private SharedPreferences prefs;
+    private LinearLayout page, tabs;
+    private TextView status;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private volatile boolean busy;
+    private int confirmSnapshot = -1;
+
+    // ---------------------------------------------------------------- folders
+    File files() { File f = getExternalFilesDir(null); return f != null ? f : getFilesDir(); }
+    File gameDir() { return new File(files(), "game"); }
+    File dlcDir() { return new File(files(), "dlc"); }
+    File userDir() { return new File(files(), "user"); }
+    File snapDir() { return new File(files(), "snapshots"); }
+
+    // ---------------------------------------------------------------- life cycle
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        dlcDir().mkdirs();
+        gameDir().mkdirs();
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        hideSystemBars();
+        // A driver trial file still there: the game did not reach 600 frames with the chosen driver (it closed or froze).
+        if (trialFile().exists()) {
+            String bad = prefs.getString("driver", "");
+            trialFile().delete();
+            if (!bad.isEmpty()) {
+                prefs.edit().putString("driver", "").apply();
+                toast("O jogo não chegou a rodar com o driver " + driverName(new File(driversDir(), bad)) + ": voltei para o driver do celular.");
+            }
+        }
+        buildUi();
+        boolean noAuto = getIntent().getBooleanExtra(EXTRA_NO_AUTOSTART, false);
+        if (b == null && !noAuto && prefs.getBoolean("auto_start", false) && gameReady()) play();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
+    // Landscape, full screen (like the game): no status bar over the cover.
+    @SuppressWarnings("deprecation")
+    private void hideSystemBars() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshStatus();
+    }
+
+    // ---------------------------------------------------------------- UI frame
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+
+        // Header: the cover as a small square in the corner (like the WWE 2K15 launcher), the title beside it.
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16), dp(14), dp(16), dp(6));
+        ImageView cover = new ImageView(this);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable round = new GradientDrawable();
+        round.setCornerRadius(dp(12));
+        round.setColor(0xFF1A1A1E);
+        cover.setBackground(round);
+        cover.setClipToOutline(true);
+        try (InputStream in = getAssets().open("cover.jpg")) {
+            Bitmap bmp = BitmapFactory.decodeStream(in);
+            cover.setImageBitmap(bmp);
+        } catch (Exception e) {
+            Log.w(TAG, "sem capa: " + e);
+        }
+        head.addView(cover, new LinearLayout.LayoutParams(dp(72), dp(72)));
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setPadding(dp(14), 0, 0, 0);
+        TextView title = text("UFC Undisputed 3", 22, TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        titleBox.addView(title);
+        titleBox.addView(text("Recompilação para Android", 13, DIM));
+        head.addView(titleBox, new LinearLayout.LayoutParams(0, -2, 1f));
+        // Landscape only: JOGAR on the right of the title row.
+        Button play = button("JOGAR", true);
+        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        play.setOnClickListener(v -> play());
+        head.addView(play, new LinearLayout.LayoutParams(dp(240), dp(60)));
+        root.addView(head);
+
+        // JOGAR + status.
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setPadding(dp(16), dp(4), dp(16), dp(6));
+        status = text("", 13, DIM);
+        bar.addView(status);
+        root.addView(bar);
+
+        // Page tabs.
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        tabs = new LinearLayout(this);
+        tabs.setPadding(dp(10), 0, dp(10), 0);
+        hs.addView(tabs);
+        root.addView(hs);
+        for (int i = 0; i < PAGES.length; i++) {
+            final int idx = i;
+            TextView t = text(PAGES[i], 13, DIM);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setPadding(dp(12), dp(10), dp(12), dp(10));
+            t.setOnClickListener(v -> showPage(idx));
+            tabs.addView(t);
+        }
+
+        ScrollView sv = new ScrollView(this);
+        page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(16), dp(4), dp(16), dp(24));
+        sv.addView(page);
+        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        setContentView(root);
+        showPage(prefs.getInt("page", 0));
+    }
+
+    private void showPage(int idx) {
+        prefs.edit().putInt("page", idx).apply();
+        for (int i = 0; i < tabs.getChildCount(); i++) {
+            TextView t = (TextView) tabs.getChildAt(i);
+            t.setTextColor(i == idx ? TEXT : DIM);
+            t.setBackground(i == idx ? underline() : null);
+        }
+        page.removeAllViews();
+        confirmSnapshot = -1;
+        switch (idx) {
+            case 0: pageGame(); break;
+            case 1: pageGraphics(); break;
+            case 2: pageTouch(); break;
+            case 3: pageDlc(); break;
+            default: pageSaves(); break;
+        }
+        page.addView(text("\nBaseado no wwe2k14-recomp de Jarrodfeng. UFC Undisputed 3 pertence aos seus donos: use o seu próprio disco.", 11, DIM));
+    }
+
+    // ---------------------------------------------------------------- ARQUIVOS DO JOGO
+    boolean gameReady() { return gameUri() != null || gameIso() != null || new File(gameDir(), "default.xex").isFile(); }
+    String gameUri() { return prefs.getString("game_uri", null); }
+    File gameIso() {
+        File[] l = gameDir().listFiles();
+        if (l != null) for (File f : l) if (f.getName().toLowerCase(Locale.ROOT).endsWith(".iso")) return f;
+        return null;
+    }
+
+    private void refreshStatus() {
+        if (status == null) return;
+        String s;
+        if (gameUri() != null) s = "Arquivos do jogo: " + prefs.getString("game_name", "arquivo escolhido");
+        else if (gameIso() != null) s = "Arquivos do jogo: " + gameIso().getName() + " (USB)";
+        else if (new File(gameDir(), "default.xex").isFile()) s = "Arquivos do jogo: pasta copiada pelo USB";
+        else s = "Escolha os arquivos do jogo para jogar";
+        int dlc = dlcPacks().size() - offSet().size();
+        if (prefs.getBoolean("dlc", true) && dlc > 0) s += "  ·  DLC: " + dlc + " pacote(s)";
+        status.setText(s);
+    }
+
+    private void pageGame() {
+        section("SEU JOGO");
+        String state;
+        if (gameUri() != null) state = "Pronto: " + prefs.getString("game_name", "arquivo") + "\nO arquivo que você escolheu. O app mantém a permissão para lê-lo.";
+        else if (gameIso() != null) state = "Pronto: " + gameIso().getName() + "\nImagem de disco (.iso) da pasta do USB (abaixo).";
+        else if (new File(gameDir(), "default.xex").isFile()) state = "Pronto: pasta do jogo extraída\nDa pasta do USB (abaixo).";
+        else state = "Nenhum arquivo do jogo ainda";
+        card(state);
+        note("O seu próprio UFC Undisputed 3 de Xbox 360 (o disco, sem atualização), como imagem de disco (.iso) ou a pasta extraída (com o default.xex e a pasta DAT). Nada do jogo vem com o app.");
+        Button pick = button("ESCOLHER ARQUIVO DO JOGO (.ISO)", false);
+        pick.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            startActivityForResult(i, REQ_GAME);
+        });
+        page.addView(pick, lp());
+        if (gameUri() != null) {
+            Button forget = button("ESQUECER O ARQUIVO ESCOLHIDO", false);
+            forget.setOnClickListener(v -> {
+                try { getContentResolver().releasePersistableUriPermission(Uri.parse(gameUri()), Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
+                prefs.edit().remove("game_uri").remove("game_name").apply();
+                showPage(0);
+                refreshStatus();
+            });
+            page.addView(forget, lp());
+        }
+        section("OU COPIE PELO USB");
+        note("Ligue o celular num PC e copie o .iso (ou o conteúdo da pasta do jogo extraída) para:");
+        card(gameDir().getAbsolutePath());
+        note("Um arquivo escolhido vale primeiro; sem ele, o app procura nessa pasta.");
+    }
+
+    // ---------------------------------------------------------------- GRÁFICOS
+    private void pageGraphics() {
+        section("RESOLUÇÃO");
+        choice("Resolução", "Tamanho em que o jogo desenha; a imagem é ampliada até a tela. Abaixo de 720p fica mais leve "
+                + "(540p: GPU de ~21 para ~18 ms na luta), acima fica mais nítido e bem mais pesado. 1080p = 540p desenhado em dobro.",
+                "resolution", new String[] {"360p", "480p", "540p", "600p", "640p", "720p", "1080p", "1440p"},
+                new String[] {"360", "480", "540", "600", "640", "1", "1080", "2"}, "1");
+        section("UPSCALING");
+        toggle("Upscaling SGSR", "Snapdragon Game Super Resolution: amplia a imagem até a tela com mais nitidez que um esticar simples.", "sgsr", true);
+        choice("Nitidez do SGSR", "Quanto o SGSR realça as bordas. Mais alto = mais nítido, e pode serrilhar.",
+                "sgsr_sharpness", new String[] {"Suave", "Padrão", "Forte", "Máxima"}, new String[] {"1.0", "default", "1.6", "2.0"}, "default");
+        section("TELA");
+        choice("Proporção", "Barras pretas = 16:9 do jogo com bordas nas laterais. Esticar = preenche a tela toda (deforma um pouco).",
+                "aspect", new String[] {"Barras pretas", "Esticar"}, new String[] {"letterbox", "stretch"}, "letterbox");
+        choice("Taxa de atualização da tela", "60 Hz = cada quadro do jogo fica o mesmo tempo na tela (mais liso; o jogo é 60 fps). "
+                + "120 Hz / Automático = a tela do celular decide, pode dar tremidas.", "refresh",
+                new String[] {"60 Hz", "120 Hz", "Automático"}, new String[] {"60", "120", "0"}, "60");
+        toggle("Sincronia vertical (V-Sync)", "Desligada pode dar mais quadros por segundo, com cortes na imagem (tearing).", "vsync", true);
+        section("JOGO");
+        choice("Taxa de quadros", "60 = a do jogo. 30 = o modo 30 fps do próprio jogo, em velocidade normal (o mesmo das cinemáticas "
+                + "do Xbox 360): mais estável e mais leve para a GPU e a bateria. A seleção de lutador e a criação de "
+                + "lutador ficam a 60 (lá as animações só andam na velocidade certa a 60).",
+                "game_fps", new String[] {"60 fps", "30 fps"}, new String[] {"60", "30"}, "60");
+        choice("Sombras", "Desligadas = sem os mapas de sombra dos lutadores. Na luta a GPU gasta ~9 ms a menos por quadro (720p: ~25 -> ~16 ms) "
+                + "(medido no POCO F8 Pro). Os lutadores ficam um pouco mais claros. O resto da imagem não muda.",
+                "shadows", new String[] {"Ligadas", "Desligadas"}, new String[] {"on", "off"}, "off");
+        section("RENDERIZADOR");
+        toggle("TRUE NATIVE (experimental)", "O TRUE NATIVE completo: o jogo entrega o desenho direto ao renderizador (gancho na camada D3D do jogo, como no 2K15), "
+                + "sem passar pelo processador de comandos do Xbox 360. Primeira versão no UFC 3: se a imagem ficar errada, desligue.", "true_native", false);
+        section("FILTRO DE TEXTURAS");
+        choice("Filtro de texturas", "Padrão = o do próprio jogo. 8x e 16x deixam o octógono e o chão mais nítidos de longe.",
+                "texture_filter", new String[] {"Padrão", "8x", "16x"}, new String[] {"-1", "4", "5"}, "-1");
+        section("IDIOMA");
+        choice("Idioma do jogo", "Automático = o do celular, se o jogo tiver (senão inglês).", "language",
+                new String[] {"Automático", "Inglês", "Francês", "Alemão", "Espanhol", "Italiano", "Português"},
+                new String[] {"auto", "1", "4", "3", "5", "6", "9"}, "auto");
+        section("DESEMPENHO");
+        toggle("Ajustes de desempenho", "As otimizações de GPU e de envio de quadros do port do WWE 2K15 (as que não dependem do jogo). Desligue só para testar.", "perf_defaults", true);
+        toggle("Dica de desempenho para a CPU", "Avisa o Android (ADPF) quais threads do jogo são pesadas e que a meta é 60 fps, para ele subir o clock na hora certa.", "perf_hint", true);
+        toggle("Mostrar FPS na tela", "Quadros por segundo e tempo da GPU no canto da tela, durante o jogo.", "fps_overlay", false);
+        toggle("Registro de desempenho (CSV)", "Grava FPS e tempo de quadro a cada segundo em Android/data/com.recomp.ufc3/files/logs/perf.csv.", "perf_csv", false);
+        section("DRIVER DE VÍDEO");
+        driverOptions();
+        section("INÍCIO");
+        toggle("Abrir direto no jogo", "O app abre o jogo sem passar por esta tela. No jogo, Voltar → \"Voltar para o launcher\" traz você de volta.", "auto_start", false);
+        section("AINDA NÃO DISPONÍVEL NO UFC 3");
+        note("Do launcher do 2K15 ainda faltam, porque dependem de endereços do próprio jogo que precisam ser achados no UFC 3:\n"
+                + "• Resolução dinâmica\n"
+                + "• Profundidade de campo e densidade da plateia\n"
+                + "• Controles por tela (botões com o nome da ação em cada tela)\n"
+                + "• Drivers de vídeo embutidos no app (importe um .zip de driver acima: Turnip / AdrenoTools)");
+    }
+
+    // ---------------------------------------------------------------- CONTROLES NA TELA
+    private void pageTouch() {
+        section("MOSTRAR CONTROLES NA TELA");
+        choice("Mostrar", "Automático = somem enquanto um controle físico estiver conectado.", "touch_mode",
+                new String[] {"Automático", "Sempre", "Desligado"}, new String[] {"0", "1", "2"}, "0");
+        note("Um controle de Xbox desenhado sobre o jogo: analógicos, direcional, A B X Y, bumpers, gatilhos, clique dos analógicos e Start / Back no alto.");
+        section("APARÊNCIA");
+        slider("Tamanho", "touch_size", 50, 150, 100);
+        slider("Opacidade", "touch_opacity", 20, 100, 70);
+        toggle("Vibrar ao tocar", "Uma vibração curta a cada botão.", "touch_vibrate", true);
+        toggle("Botões por tela", "Cada tela mostra só os botões que usa, com ícones próprios: luta, menus, pausa, "
+                + "cinemáticas, seleção de lutador e criação de lutador. Desligado = todos os botões sempre.",
+                "touch_context", true);
+        section("POSIÇÕES");
+        Button move = button("MOVER OS CONTROLES", false);
+        move.setOnClickListener(v -> {
+            Intent i = new Intent(this, TouchEditActivity.class);
+            i.putExtra(TouchEditActivity.EXTRA_LOOK, new int[] {prefs.getInt("touch_size", 100), prefs.getInt("touch_opacity", 70)});
+            startActivity(i);
+        });
+        page.addView(move, lp());
+        Button reset = button("PÔR OS CONTROLES DE VOLTA", false);
+        reset.setOnClickListener(v -> {
+            new File(files(), "touch_layout.txt").delete();
+            toast("Controles de volta aos lugares padrão");
+        });
+        page.addView(reset, lp());
+        note("Arraste um controle para onde o polegar quer (A B X Y andam juntos); toque num controle e deslize a barra acima dele para mudar o tamanho. No jogo: Voltar → Mover controles faz o mesmo.");
+    }
+
+    // ---------------------------------------------------------------- DLC
+    List<File> dlcPacks() {
+        List<File> out = new ArrayList<>();
+        File[] l = dlcDir().listFiles();
+        if (l != null) for (File f : l) if (f.isFile() && !f.getName().endsWith(".part")) out.add(f);
+        out.sort((a, c) -> a.getName().compareTo(c.getName()));
+        return out;
+    }
+    Set<String> offSet() {
+        Set<String> s = new HashSet<>();
+        for (String n : prefs.getString("dlc_off", "").split(",")) if (!n.isEmpty()) s.add(n);
+        return s;
+    }
+
+    private void pageDlc() {
+        section("CONTEÚDO PARA DOWNLOAD");
+        toggle("Usar DLC", "Os pacotes abaixo carregam com o jogo. Na primeira vez que um pacote entra, o jogo demora um pouco mais para abrir (ele é desempacotado uma vez).", "dlc", true);
+        Button add = button("ADICIONAR ARQUIVOS DE DLC", false);
+        add.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(i, REQ_DLC);
+        });
+        page.addView(add, lp());
+        note("Escolha os pacotes como estão no HD do console (copiados com o FATXplorer, por exemplo: os arquivos da pasta Content\\0000000000000000\\5451087D\\00000002).");
+        note("Ou copie pelo USB para essa pasta e toque em PROCURAR DE NOVO:");
+        card(dlcDir().getAbsolutePath());
+        Button rescan = button("PROCURAR DE NOVO", false);
+        rescan.setOnClickListener(v -> showPage(3));
+        page.addView(rescan, lp());
+        section("PACOTES");
+        List<File> packs = dlcPacks();
+        if (packs.isEmpty()) note("Nenhum pacote ainda.");
+        Set<String> off = offSet();
+        for (File f : packs) {
+            String name = StfsName.read(f);
+            LinearLayout row = cardBox();
+            TextView t = text((name != null ? name : f.getName()) + "\n" + String.format(Locale.ROOT, "%.1f MB", f.length() / 1048576.0) + "  ·  " + f.getName(), 13, TEXT);
+            row.addView(t);
+            LinearLayout line = new LinearLayout(this);
+            Switch sw = new Switch(this);
+            sw.setText("Ligado");
+            sw.setTextColor(TEXT);
+            sw.setChecked(!off.contains(f.getName()));
+            sw.setOnCheckedChangeListener((b, on) -> {
+                Set<String> s = offSet();
+                if (on) s.remove(f.getName()); else s.add(f.getName());
+                prefs.edit().putString("dlc_off", TextUtils.join(",", s)).apply();
+                refreshStatus();
+            });
+            line.addView(sw, new LinearLayout.LayoutParams(0, -2, 1f));
+            Button rm = button("REMOVER", false);
+            rm.setOnClickListener(v -> {
+                f.delete();
+                toast("Pacote removido");
+                showPage(3);
+                refreshStatus();
+            });
+            line.addView(rm);
+            row.addView(line);
+            page.addView(row);
+        }
+    }
+
+    // ---------------------------------------------------------------- SAVES
+    private void pageSaves() {
+        section("SEU SAVE");
+        int[] n = new int[1];
+        long size = SaveZip.size(userDir(), n);
+        card(n[0] == 0 ? "Nenhum save ainda (o jogo cria um na primeira vez que salva)."
+                : n[0] + " arquivos, " + String.format(Locale.ROOT, "%.1f MB", size / 1048576.0));
+        Button exp = button("EXPORTAR SAVE (.ZIP)", false);
+        exp.setOnClickListener(v -> {
+            if (n[0] == 0) { toast("Nenhum save para exportar"); return; }
+            String name = "ufc3-save-" + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(new Date()) + ".zip";
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/zip").putExtra(Intent.EXTRA_TITLE, name), REQ_EXPORT);
+        });
+        page.addView(exp, lp());
+        Button imp = button("IMPORTAR SAVE (.ZIP)", false);
+        imp.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_IMPORT));
+        page.addView(imp, lp());
+        note("Importar troca o save atual; o antigo fica ao lado como cópia de segurança (user.before_import).");
+        section("CÓPIAS ANTES DO JOGAR");
+        File[] snaps = SaveZip.snapshots(snapDir());
+        if (snaps.length == 0) note("Nenhuma ainda: uma cópia do save é guardada a cada JOGAR quando ele mudou (duas cópias, no máximo 64 MB).");
+        for (int i = 0; i < snaps.length; i++) {
+            final int idx = i;
+            File s = snaps[i];
+            LinearLayout row = cardBox();
+            row.addView(text("Cópia " + (i + 1) + (i == 0 ? " (a mais nova)" : "") + "\n"
+                    + new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ROOT).format(new Date(s.lastModified())), 13, TEXT));
+            Button r = button("RESTAURAR ESTA CÓPIA", false);
+            r.setOnClickListener(v -> {
+                if (confirmSnapshot != idx) {
+                    confirmSnapshot = idx;
+                    r.setText("TOQUE DE NOVO PARA RESTAURAR A CÓPIA " + (idx + 1));
+                    return;
+                }
+                runJob("Restaurando...", () -> {
+                    SaveZip.restoreSnapshot(s, userDir());
+                    return "Cópia restaurada";
+                }, () -> showPage(4));
+            });
+            row.addView(r, lp());
+            page.addView(row);
+        }
+        note("Restaurar guarda o save atual ao lado como user.before_restore.");
+    }
+
+    // ---------------------------------------------------------------- JOGAR
+    private void play() {
+        if (!gameReady()) {
+            toast("Escolha os arquivos do jogo primeiro (ARQUIVOS DO JOGO)");
+            showPage(0);
+            return;
+        }
+        if (busy) { toast("Espere a cópia terminar"); return; }
+        List<String> args = new ArrayList<>();
+        String uri = gameUri();
+        if (uri != null) args.add("--game_data_root=@GAME_FD@");
+        else if (gameIso() != null) args.add("--game_data_root=" + gameIso().getAbsolutePath());
+        else args.add("--game_data_root=" + gameDir().getAbsolutePath());
+        String res = prefs.getString("resolution", "1");
+        int renderHeight = res.equals("1080") ? 540 : res.equals("360") || res.equals("480") || res.equals("540") || res.equals("600") || res.equals("640") ? Integer.parseInt(res) : 0;
+        args.add("--resolution_scale=" + (res.equals("2") || res.equals("1080") ? "2" : "1"));
+        if (renderHeight > 0) args.add("--ufc3_render_height=" + renderHeight);
+        args.add("--present_effect=" + (prefs.getBoolean("sgsr", true) ? "sgsr" : "bilinear"));
+        String sharp = prefs.getString("sgsr_sharpness", "default");
+        if (!sharp.equals("default")) args.add("--present_sgsr_edge_sharpness=" + sharp);
+        args.add("--present_letterbox=" + !prefs.getString("aspect", "letterbox").equals("stretch"));
+        args.add("--vsync=" + prefs.getBoolean("vsync", true));
+        args.add("--ufc3_fps=" + prefs.getString("game_fps", "60"));
+        if (prefs.getString("shadows", "off").equals("off")) args.add("--ufc3_shadows=false");
+        if (prefs.getBoolean("true_native", false)) args.add("--ufc3_true_native=true");
+        if (!prefs.getBoolean("perf_hint", true)) args.add("--ufc3_perf_hint=false");
+        boolean fps = prefs.getBoolean("fps_overlay", false);
+        if (fps) args.add("--ufc3_fps_stats=true");
+        if (prefs.getBoolean("perf_csv", false)) {
+            File logs = new File(getExternalFilesDir(null), "logs");
+            logs.mkdirs();
+            args.add("--perf_log_csv=" + new File(logs, "perf.csv").getAbsolutePath());
+        }
+        // Hidden (adb / run-as only): extra flags for diagnosis, space-separated.
+        for (String x : prefs.getString("extra_args", "").trim().split(" +")) if (x.startsWith("--")) args.add(x);
+        String drv = prefs.getString("driver", "");
+        File drvDir = new File(driversDir(), drv);
+        String drvLib = drv.isEmpty() ? "" : driverLibrary(drvDir);
+        if (!drvLib.isEmpty()) {
+            args.add("--ufc3_android_driver=" + drvLib);
+            args.add("--ufc3_android_driver_dir=" + drvDir.getAbsolutePath() + "/");
+            args.add("--ufc3_android_lib_dir=" + getApplicationInfo().nativeLibraryDir + "/");
+            args.add("--ufc3_android_tmp_dir=" + getCacheDir().getAbsolutePath() + "/");
+            try { trialFile().createNewFile(); } catch (Exception e) { Log.w(TAG, "trial: " + e); }
+            args.add("--ufc3_driver_trial=" + trialFile().getAbsolutePath());
+        }
+        String af = prefs.getString("texture_filter", "-1");
+        if (!af.equals("-1")) args.add("--anisotropic_override=" + af);
+        String lang = prefs.getString("language", "auto");
+        if (lang.equals("auto")) lang = autoLanguage();
+        args.add("--user_language=" + lang);
+        if (!prefs.getBoolean("perf_defaults", true)) args.add("--ufc3_perf_defaults=false");
+        args.add("--ufc3_dlc=" + prefs.getBoolean("dlc", true));
+        args.add("--ufc3_dlc_dir=" + dlcDir().getAbsolutePath());
+        String off = prefs.getString("dlc_off", "");
+        if (!off.isEmpty()) args.add("--ufc3_dlc_off=" + off);
+
+        int[] touch = {Integer.parseInt(prefs.getString("touch_mode", "0")), prefs.getInt("touch_size", 100),
+                prefs.getInt("touch_opacity", 70), prefs.getBoolean("touch_vibrate", true) ? 1 : 0};
+        // A copy of the save before the game can change it (when it changed since the last copy).
+        runJob(null, () -> { SaveZip.snapshotIfChanged(userDir(), snapDir(), prefs); return null; }, () -> {
+            Intent i = new Intent(this, GameActivity.class)
+                    .putExtra(EXTRA_ARGS, args.toArray(new String[0]))
+                    .putExtra(EXTRA_TOUCH, touch).putExtra(EXTRA_FPS, fps)
+                    .putExtra(EXTRA_REFRESH, Integer.parseInt(prefs.getString("refresh", "60")));
+            if (uri != null) i.putExtra(EXTRA_GAME_URI, uri);
+            Log.i(TAG, "jogar: " + args);
+            startActivity(i);
+        });
+    }
+
+    // The phone's language when UFC 3 has it (XLanguage ids), English otherwise.
+    private static String autoLanguage() {
+        switch (Locale.getDefault().getLanguage()) {
+            case "fr": return "4";
+            case "de": return "3";
+            case "es": return "5";
+            case "it": return "6";
+            case "pt": return "9";
+            default: return "1";
+        }
+    }
+
+    // ---------------------------------------------------------------- results
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null) return;
+        ContentResolver cr = getContentResolver();
+        if (req == REQ_GAME && data.getData() != null) {
+            Uri u = data.getData();
+            try {
+                cr.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception e) {
+                Log.w(TAG, "sem permissao duradoura para " + u + ": " + e);
+            }
+            String name = displayName(u);
+            prefs.edit().putString("game_uri", u.toString()).putString("game_name", name).apply();
+            if (!name.toLowerCase(Locale.ROOT).endsWith(".iso")) toast(name + " não parece um .iso; o jogo vai tentar abri-lo assim mesmo.");
+            showPage(0);
+            refreshStatus();
+        } else if (req == REQ_DLC) {
+            List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
+            else if (data.getData() != null) uris.add(data.getData());
+            runJob("Copiando " + uris.size() + " pacote(s)...", () -> {
+                for (Uri u : uris) {
+                    String n = displayName(u).replaceAll("[\\\\/:*?\"<>|]", "_");
+                    File part = new File(dlcDir(), n + ".part");
+                    try (InputStream in = cr.openInputStream(u); OutputStream out = new FileOutputStream(part)) {
+                        SaveZip.copy(in, out);
+                    }
+                    File dst = new File(dlcDir(), n);
+                    dst.delete();
+                    if (!part.renameTo(dst)) throw new java.io.IOException("não deu para criar " + dst);
+                }
+                return uris.size() + " pacote(s) adicionado(s)";
+            }, () -> { showPage(3); refreshStatus(); });
+        } else if (req == REQ_EXPORT && data.getData() != null) {
+            Uri u = data.getData();
+            runJob("Exportando o save...", () -> {
+                int n;
+                try (OutputStream out = cr.openOutputStream(u)) { n = SaveZip.zip(userDir(), out); }
+                return "Save exportado (" + n + " arquivos)";
+            }, null);
+        } else if (req == REQ_DRIVER && data.getData() != null) {
+            Uri u = data.getData();
+            String name = displayName(u);
+            runJob("Importando o driver...", () -> {
+                DriverImport.Result r;
+                try (InputStream in = cr.openInputStream(u)) { r = DriverImport.run(in, name, driversDir()); }
+                if (!r.ok) throw new java.io.IOException(r.message);
+                prefs.edit().putString("driver", r.folder).apply();
+                return r.message;
+            }, () -> showPage(1));
+        } else if (req == REQ_IMPORT && data.getData() != null) {
+            Uri u = data.getData();
+            runJob("Importando o save...", () -> {
+                int n;
+                try (InputStream in = cr.openInputStream(u)) { n = SaveZip.importZip(in, userDir()); }
+                return "Save importado (" + n + " arquivos)";
+            }, () -> showPage(4));
+        }
+    }
+
+    // ---------------------------------------------------------------- drivers (DriverImport.java, src/android_driver.cpp)
+    // Imported drivers live in the app's internal storage (files/drivers/<folder>/): the external folder is noexec.
+    private File driversDir() { return new File(getFilesDir(), "drivers"); }
+    private File trialFile() { return new File(getFilesDir(), "driver_trial"); }
+
+    private String driverInfo(File dir) {
+        try { return new String(java.nio.file.Files.readAllBytes(new File(dir, DriverImport.INFO).toPath()), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (Exception e) { return ""; }
+    }
+    private String driverName(File dir) {
+        String n = DriverImport.field(driverInfo(dir), "name");
+        return n.isEmpty() ? dir.getName() : n;
+    }
+    private String driverLibrary(File dir) {
+        String l = DriverImport.field(driverInfo(dir), "library");
+        return !l.isEmpty() && new File(dir, l).isFile() ? l : "";
+    }
+
+    private void driverOptions() {
+        List<String> names = new ArrayList<>(), values = new ArrayList<>();
+        names.add("Do celular");
+        values.add("");
+        File[] ds = driversDir().listFiles();
+        if (ds != null) {
+            java.util.Arrays.sort(ds);
+            for (File d : ds)
+                if (d.isDirectory() && !d.getName().startsWith(".") && !driverLibrary(d).isEmpty()) {
+                    String v = DriverImport.field(driverInfo(d), "version");
+                    names.add(driverName(d) + (v.isEmpty() ? "" : " " + v));
+                    values.add(d.getName());
+                }
+        }
+        String cur = prefs.getString("driver", "");
+        if (!values.contains(cur)) { prefs.edit().putString("driver", "").apply(); cur = ""; }
+        choice("Driver de vídeo", "Do celular = o driver Adreno do sistema. Um driver importado (Turnip/Mesa, pacotes do AdrenoTools) "
+                + "pode render mais ou corrigir gráficos. Se o jogo fechar com ele, o launcher volta sozinho para o do celular.",
+                "driver", names.toArray(new String[0]), values.toArray(new String[0]), "");
+        Button imp = button("IMPORTAR DRIVER (.ZIP OU .SO)", false);
+        imp.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_DRIVER));
+        page.addView(imp, lp());
+        if (values.size() > 1) {
+            Button rm = button("APAGAR O DRIVER ESCOLHIDO", false);
+            rm.setOnClickListener(v -> {
+                String d = prefs.getString("driver", "");
+                if (d.isEmpty()) { toast("Escolha acima o driver importado que quer apagar"); return; }
+                DriverImport.deleteTree(new File(driversDir(), d));
+                prefs.edit().putString("driver", "").apply();
+                toast("Driver apagado");
+                showPage(1);
+            });
+            page.addView(rm, lp());
+        }
+    }
+
+    private String displayName(Uri u) {
+        try (Cursor c = getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) {}
+        String s = u.getLastPathSegment();
+        return s != null ? s : "arquivo";
+    }
+
+    // ---------------------------------------------------------------- background jobs
+    interface Job { String run() throws Exception; }
+
+    private void runJob(String what, Job job, Runnable after) {
+        if (busy) { toast("Espere a cópia anterior terminar"); return; }
+        busy = true;
+        if (what != null) toast(what);
+        worker.execute(() -> {
+            String msg;
+            try { msg = job.run(); } catch (Exception e) { Log.e(TAG, "falhou", e); msg = "Falhou: " + e.getMessage(); }
+            final String m = msg;
+            ui.post(() -> {
+                busy = false;
+                if (m != null) toast(m);
+                if (after != null) after.run();
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- widgets
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private LinearLayout.LayoutParams lp() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(6);
+        return p;
+    }
+    private TextView text(String s, int sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        return t;
+    }
+    private GradientDrawable round(int color, int strokeColor) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(10));
+        if (strokeColor != 0) g.setStroke(dp(1), strokeColor);
+        return g;
+    }
+    private GradientDrawable underline() {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] {RED, RED, BG, BG, BG, BG, BG, BG, BG, BG, BG, BG});
+        return g;
+    }
+    private Button button(String s, boolean primary) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(round(primary ? RED : 0xFF2A2A30, 0));
+        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        return b;
+    }
+    private void section(String s) {
+        TextView t = text(s, 12, RED);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(0, dp(18), 0, dp(4));
+        page.addView(t);
+    }
+    private void note(String s) {
+        TextView t = text(s, 12, DIM);
+        t.setPadding(0, dp(4), 0, dp(4));
+        page.addView(t);
+    }
+    private LinearLayout cardBox() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(round(CARD, 0xFF2A2A30));
+        c.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(6);
+        c.setLayoutParams(p);
+        return c;
+    }
+    private void card(String s) {
+        LinearLayout c = cardBox();
+        TextView t = text(s, 13, TEXT);
+        t.setTextIsSelectable(true);
+        c.addView(t);
+        page.addView(c);
+    }
+    private void toggle(String label, String help, String key, boolean def) {
+        LinearLayout c = cardBox();
+        Switch sw = new Switch(this);
+        sw.setText(label);
+        sw.setTextColor(TEXT);
+        sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        sw.setChecked(prefs.getBoolean(key, def));
+        sw.setOnCheckedChangeListener((b, on) -> { prefs.edit().putBoolean(key, on).apply(); refreshStatus(); });
+        c.addView(sw);
+        if (help != null) c.addView(text(help, 12, DIM));
+        page.addView(c);
+    }
+    private void choice(String label, String help, String key, String[] names, String[] values, String def) {
+        LinearLayout c = cardBox();
+        c.addView(text(label, 15, TEXT));
+        if (help != null) c.addView(text(help, 12, DIM));
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(0, dp(6), 0, 0);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(row);
+        String cur = prefs.getString(key, def);
+        List<Button> bs = new ArrayList<>();
+        for (int i = 0; i < names.length; i++) {
+            final String v = values[i];
+            Button b = button(names[i], false);
+            b.setBackground(round(v.equals(cur) ? RED : 0xFF2A2A30, 0));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(40));
+            p.rightMargin = dp(6);
+            b.setOnClickListener(x -> {
+                prefs.edit().putString(key, v).apply();
+                for (int j = 0; j < bs.size(); j++) bs.get(j).setBackground(round(values[j].equals(v) ? RED : 0xFF2A2A30, 0));
+            });
+            bs.add(b);
+            row.addView(b, p);
+        }
+        c.addView(hs);
+        page.addView(c);
+    }
+    private void slider(String label, String key, int min, int max, int def) {
+        LinearLayout c = cardBox();
+        TextView t = text(label + ": " + prefs.getInt(key, def) + "%", 15, TEXT);
+        c.addView(t);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(max - min);
+        sb.setProgress(prefs.getInt(key, def) - min);
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
+                prefs.edit().putInt(key, p + min).apply();
+                t.setText(label + ": " + (p + min) + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        c.addView(sb);
+        page.addView(c);
+    }
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+}

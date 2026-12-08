@@ -1,0 +1,95 @@
+// ufc3: which screen the game is on, for the per-screen touch buttons (TouchPad sets).
+//
+// Found by dumping the game's globals (ufc3_dump_globals) three times per screen on 18 screens over three boots and
+// keeping the words that never changed within a kind of screen (2026-12-07):
+//   0x833CE4D4  the game's mode: 0x56 the menus (main menu, rules, match options, the creator's first menu),
+//               0x58 fighter select, 0x5C the fighter creator (every tab, its dialogs), 0x6C a match
+//   0x833DEE64  1 while a match is paused
+//   0x83578D74  0xA during a match's cinematics (the versus screen, the referee), 9 while fighting / paused
+// (The game's own button bar is drawn from sprites per screen, and its SetNavi number changes on few screens.)
+// PollNavi() reads them from the frame-stats thread every 250 ms; TouchOverlay.nativeContext() returns the set.
+
+#include <jni.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+#include <rex/cvar.h>
+#include <rex/logging.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
+
+// Diagnostic: set ufc3_dump_globals=<tag> (live) to write the game's globals (0x83000000-0x8363FFFF) to
+// <files>/g_<tag>.bin, for finding more screen variables by comparing dumps taken on different screens.
+REXCVAR_DEFINE_STRING(ufc3_dump_globals, "", "UFC3", "Diagnostic: dump the game's globals to files/g_<tag>.bin");
+
+namespace ufc3 {
+void SyncFrameRate(uint8_t* base);  // frame_rate.cpp
+void SyncShadows(const uint8_t* base);  // perf_defaults.cpp
+namespace {
+constexpr uint32_t kMode = 0x833CE4D4, kPaused = 0x833DEE64, kMatchPhase = 0x83578D74;
+// TouchPad's sets (the same numbers as the 2K15 port's, so its layouts carry over).
+constexpr int kSetFull = 0, kSetFight = 1, kSetMenu = 2, kSetPause = 3, kSetEntrance = 4, kSetSelect = 5,
+              kSetCreate = 9;
+std::atomic<int> g_set{kSetMenu};
+
+uint32_t Load32(const uint8_t* base, uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + a)); }
+
+int SetFor(uint32_t mode, uint32_t paused, uint32_t phase) {
+  switch (mode) {
+    case 0x58: return kSetSelect;
+    case 0x5C: return kSetCreate;
+    case 0x6C: return paused == 1 ? kSetPause : phase == 0xA ? kSetEntrance : kSetFight;
+    default: return kSetMenu;
+  }
+}
+}  // namespace
+
+int CurrentTouchSet() { return g_set.load(std::memory_order_relaxed); }
+
+void PollNavi() {
+  auto* ks = REX_KERNEL_STATE();
+  if (!ks || !ks->memory()) return;
+  const uint8_t* base = ks->memory()->TranslateVirtual<const uint8_t*>(0);
+  SyncFrameRate(ks->memory()->TranslateVirtual<uint8_t*>(0));
+  SyncShadows(base);
+  static std::string dumped;
+  const std::string tag = REXCVAR_GET(ufc3_dump_globals);
+  if (!tag.empty() && tag != dumped) {
+    dumped = tag;
+    const std::string path = "/sdcard/Android/data/com.recomp.ufc3/files/g_" + tag + ".bin";
+    if (FILE* f = std::fopen(path.c_str(), "wb")) {
+      std::fwrite(base + 0x83000000u, 1, 0x640000, f);
+      // then, per global word that points into the guest heaps, the first word it points at (an object's vtable)
+      for (uint32_t a = 0x83000000u; a < 0x83640000u; a += 4) {
+        const uint32_t p = Load32(base, a);
+        uint32_t v = 0, prot = 0;
+        const bool heap = !(p & 3) && ((p >= 0x40000000u && p < 0x80000000u) || (p >= 0xA0000000u && p < 0xFFFF0000u));
+        auto* heap_of = heap ? ks->memory()->LookupHeap(p) : nullptr;
+        if (heap_of && heap_of->QueryProtect(p, &prot) && (prot & rex::memory::kMemoryProtectRead))
+          v = *reinterpret_cast<const uint32_t*>(base + p);
+        std::fwrite(&v, 4, 1, f);
+      }
+      std::fclose(f);
+      REXLOG_INFO("[ufc3][dump] {}", path);
+    }
+  }
+  const uint32_t mode = Load32(base, kMode), paused = Load32(base, kPaused), phase = Load32(base, kMatchPhase);
+  static uint32_t last_mode = ~0u, last_paused = ~0u, last_phase = ~0u;
+  const int set = SetFor(mode, paused, phase);
+  if (mode != last_mode || paused != last_paused || phase != last_phase) {
+    REXLOG_INFO("[ufc3][screen] mode {:X} paused {} phase {:X} -> touch set {}", mode, paused, phase, set);
+    last_mode = mode;
+    last_paused = paused;
+    last_phase = phase;
+  }
+  g_set.store(set, std::memory_order_relaxed);
+}
+}  // namespace ufc3
+
+// TouchOverlay.nativeContext(): the touch set for the screen the game is on.
+extern "C" JNIEXPORT jlong JNICALL Java_com_recomp_ufc3_TouchOverlay_nativeContext(JNIEnv*, jclass) {
+  return ufc3::CurrentTouchSet();
+}

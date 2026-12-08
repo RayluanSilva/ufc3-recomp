@@ -1,0 +1,19 @@
+# Build output and code generated from the game executable (never published)
+/out/
+/generated/
+/game_data/
+*.log
+
+# Game files and anything extracted from them
+*.xex
+img.bin
+/DAT/
+/dat/
+
+# Official box art (copyrighted): put your own copy here locally
+/android/assets/cover.jpg
+/android/icon.png
+
+# Signing key: create your own locally (see README)
+*.jks
+*.keystore

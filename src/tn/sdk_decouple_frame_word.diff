@@ -1,0 +1,34 @@
+diff --git a/src/graphics/vulkan/native/decouple_blend.cpp b/src/graphics/vulkan/native/decouple_blend.cpp
+index 853de5bd..0d73004d 100644
+--- a/src/graphics/vulkan/native/decouple_blend.cpp
++++ b/src/graphics/vulkan/native/decouple_blend.cpp
+@@ -37,6 +37,11 @@ REXCVAR_DEFINE_INT32(gpu_d3d_decouple_word, 30, "GPU/Native",
+                      "Session 94 (gpu_d3d_decouple phase 1B): the blend and the two-step present run only while the game's frame-rate word (guest 0x8392DC40: 60, or 30 in "
+                      "classic entrances; the address is the project's, src/frame_word.h) equals this: 30 = classic entrances shown at 60 (default, mode 1). 0 = always "
+                      "(also matches: 60 simulation ticks shown as 120 on a 120 Hz screen). Read live");
++// ufc3 patch (per-game constant): where the game's frame-rate word is. Default = WWE 2K14's 0x8392DC40 (2K14 unchanged).
++REXCVAR_DEFINE_INT32(gpu_d3d_decouple_word_address, int32_t(0x8392DC40u), "GPU/Native",
++                     "Per-game constant: guest address of the game's frame-rate word (big endian, 60 or 30) that gpu_d3d_decouple_word is "
++                     "compared with. Default = WWE 2K14 0x8392DC40; 0 = the title has none: the blend never runs. Set by the game exe "
++                     "(as a signed 32-bit number), not a user setting");
+ REXCVAR_DEFINE_DOUBLE(gpu_d3d_decouple_cam_guard, 0.25, "GPU/Native",
+                       "Session 94 (gpu_d3d_decouple phase 1B): a camera block (c56-c59) whose largest element moved more than this fraction of the block's largest element "
+                       "since the previous tick is a camera cut: no blend (view 1 = view 0). Read live");
+@@ -59,7 +64,7 @@ namespace {
+ constexpr uint32_t kCamReg = 56;      // c56..c59: the view-projection
+ constexpr uint32_t kMatrixReg = 76;   // c76..: the world rows / the bone palette
+ constexpr float kMoveBins[8] = {2.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f, 256.0f, 512.0f};  // (the last bin of State::move_bin: 512 and over)
+-constexpr uint32_t kFrameWordAddress = 0x8392DC40u;  // the game's frame-rate word (src/frame_word.h); big endian in guest memory
++// (ufc3 patch: the game's frame-rate word address is the cvar gpu_d3d_decouple_word_address, default 2K14's 0x8392DC40.)
+ 
+ inline uint64_t Mix(uint64_t a, uint64_t b) {
+   a ^= b + 0x9E3779B97F4A7C15ull + (a << 6) + (a >> 2);
+@@ -124,6 +129,8 @@ State g;
+ 
+ bool FrameWordActive(rex::memory::Memory* memory) {
+   const int32_t want = REXCVAR_GET(gpu_d3d_decouple_word);
++  const uint32_t kFrameWordAddress = uint32_t(REXCVAR_GET(gpu_d3d_decouple_word_address));
++  if (!kFrameWordAddress) return false;  // (ufc3 patch: no frame-rate word in this title: the blend stays off)
+   if (want <= 0) return true;
+   if (!memory) return true;
+   const uint32_t* p = memory->TranslateVirtual<const uint32_t*>(kFrameWordAddress);

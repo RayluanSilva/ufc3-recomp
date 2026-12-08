@@ -1,0 +1,74 @@
+# ufc3 - ReXGlue Recompiled Project (UFC Undisputed 3, Xbox 360 -> Android)
+#
+# SDK boilerplate lives in generated/rexglue.cmake.
+# Android: tools\android\build_game_android.ps1 (libmain.so, loaded by SDL's Java activity).
+
+cmake_minimum_required(VERSION 3.25)
+project(ufc3 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(generated/rexglue.cmake)
+
+# Sources
+set(UFC3_SOURCES
+    src/main.cpp
+    src/perf_defaults.cpp
+    src/dlc.cpp
+    src/frame_stats.cpp
+    src/frame_rate.cpp
+    src/render_size.cpp
+    src/screen_navi.cpp
+    # TRUE NATIVE: the D3D-layer stack ported from wwe2k14-recomp (src/tn/PORT_*.md), off unless ufc3_d3d_owned
+    src/tn/cvars_draw.cpp
+    src/tn/cvars_copy.cpp
+    src/tn/cvars_ring.cpp
+    src/tn/cvars_tex.cpp
+    src/tn/half2_hooks.hooks.cpp
+    src/tn/d3d_layer_copy.hooks.cpp
+    src/tn/d3d_noring.hooks.cpp
+    src/tn/d3d_textures.hooks.cpp
+    src/tn/vdswap_tn.cpp
+)
+if(ANDROID)
+    list(APPEND UFC3_SOURCES src/android_touch.cpp src/android_driver.cpp)
+endif()
+
+if(ANDROID)
+    add_library(ufc3 SHARED ${UFC3_SOURCES})
+    set_target_properties(ufc3 PROPERTIES OUTPUT_NAME main)
+elseif(WIN32)
+    add_executable(ufc3 WIN32 ${UFC3_SOURCES})
+else()
+    add_executable(ufc3 ${UFC3_SOURCES})
+endif()
+
+rexglue_setup_target(ufc3)
+
+if(ANDROID)
+    # Codegen stays on the PC: the fork's PC rexglue.exe, never the Android build of the tool.
+    if(TARGET rex::rexglue AND UFC3_PC_REXGLUE)
+        set_target_properties(rex::rexglue PROPERTIES IMPORTED_LOCATION "${UFC3_PC_REXGLUE}"
+                                                      IMPORTED_LOCATION_RELEASE "${UFC3_PC_REXGLUE}")
+    endif()
+    # Same as wwe2k14 / wwe2k15 on Android: no FP contraction (the guest's fused ops are explicit std::fma),
+    # local binding of the library's own calls, Android system libraries.
+    foreach(_t ufc3 ufc3_recomp)
+        if(TARGET ${_t})
+            target_compile_options(${_t} PRIVATE -ffp-contract=off)
+            set_target_properties(${_t} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        endif()
+    endforeach()
+    target_link_libraries(ufc3 PRIVATE android log)
+    # Custom Vulkan drivers (src/android_driver.cpp): libadrenotools (BSD-2-Clause). Its hook libraries
+    # (libhook_impl.so, libmain_hook.so) go into the APK beside libmain.so (tools/android/build_apk.ps1).
+    set(UFC3_ADRENOTOOLS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libadrenotools")
+    if(NOT CMAKE_ANDROID_ARCH_ABI)
+        set(CMAKE_ANDROID_ARCH_ABI ${ANDROID_ABI})
+    endif()
+    add_subdirectory("${UFC3_ADRENOTOOLS}" adrenotools EXCLUDE_FROM_ALL)
+    target_link_libraries(ufc3 PRIVATE adrenotools)
+    add_dependencies(ufc3 hook_impl main_hook)
+    target_link_options(ufc3 PRIVATE "-Wl,-Bsymbolic-functions")
+endif()
