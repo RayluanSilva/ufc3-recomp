@@ -482,7 +482,9 @@ inline void AccountStray(uint8_t* base, uint32_t start, uint32_t end) {
 // by then (the shorts' per-piece constants - type-0 writes 0x4000-0x4900 the library leaves in the segment - came from another
 // piece: each fighter's waistband drawn with the other's transform). Off: --ufc3_piece_snapshot=false (the ring as before).
 inline uint32_t SnapshotPiece(uint8_t* base, uint32_t start, uint32_t length) {
-  constexpr uint32_t kRingBytes = 16u << 20;
+  // 2 MB (about 11 frames of pieces at ~176 KB a frame) from the SDK's own physical reserve. The old 16 MB came out of the game's
+  // physical pool and left the arena load without a contiguous range: BaseHeap::Alloc failed, the texture memset wrote to guest 0.
+  constexpr uint32_t kRingBytes = 2u << 20;
   static std::mutex mutex;
   static uint32_t ring = 0, head = 0;
   static bool failed = false;
@@ -491,6 +493,13 @@ inline uint32_t SnapshotPiece(uint8_t* base, uint32_t start, uint32_t length) {
   std::lock_guard<std::mutex> lock(mutex);
   if (!ring) {
     if (failed) return 0;
+    uint32_t physical = 0;
+    if (rex::memory::D3dLayerTakePhysicalReserve(kRingBytes, &physical) && physical) {
+      ring = 0xA0000000u | physical;  // the reserve lives in the 0xA0000000 heap: physical = virtual & 0x1FFFFFFF
+      rex::memory::D3dLayerNoteGuestMemory("piece snapshot ring", kRingBytes, false, physical);
+    }
+  }
+  if (!ring) {
     rex::memory::BaseHeap* heap = REX_KERNEL_MEMORY()->LookupHeapByType(true, 4096);
     uint32_t address = 0;
     if (!heap || !heap->Alloc(kRingBytes, 4096, rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
