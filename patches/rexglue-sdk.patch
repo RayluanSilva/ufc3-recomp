@@ -7982,10 +7982,10 @@ index 9d2a8485..330329e1 100644
    // uintmax_t to ensure uint64_t and pointer alignment of all structures.
 diff --git a/include/rex/graphics/vulkan/native/native_renderer.h b/include/rex/graphics/vulkan/native/native_renderer.h
 new file mode 100644
-index 00000000..f13c53d2
+index 00000000..ac1ba9b4
 --- /dev/null
 +++ b/include/rex/graphics/vulkan/native/native_renderer.h
-@@ -0,0 +1,3510 @@
+@@ -0,0 +1,3513 @@
 +#pragma once
 +/**
 + * The native renderer (wwe2k14 patch, Session 38).
@@ -10950,6 +10950,9 @@ index 00000000..f13c53d2
 +    OwnedPassKey key;
 +    uint8_t start_kind = kOwnedStartNone;
 +    bool loaded_start = false;  // (unused: the converted start no longer loads)
++    // (ufc3, gpu_owned_start_depth_keep_record: a colour record resumed with a depth of its own - cleared to this value when its render pass begins.)
++    bool depth_init = false;
++    VkClearDepthStencilValue depth_init_value = {1.0f, 0};
 +    // A defined start of our own (OwnedStartExtra): its image started cleared, its tiles are no truth image's - nothing
 +    // of it is claimed, nothing marked dirty, and a truth draw over its tiles does not concern it.
 +    bool edram_free = false;
@@ -130294,10 +130297,10 @@ index 00000000..e4c726a4
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/native/owned_start.cpp b/src/graphics/vulkan/native/owned_start.cpp
 new file mode 100644
-index 00000000..763738dd
+index 00000000..67854cdd
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_start.cpp
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,647 @@
 +// wwe2k14 patch (Session 82, the owned match frame, P0): the pass starts the base cases (cleared, covered -
 +// OwnedTakeDraw) do not give. Docs: docs\native\OWNED_FRAME_DESIGN.md sections 0 and 3.2; CLAUDE.md hard rule 6
 +// (never keep a 360 quirk just to match it).
@@ -130348,6 +130351,9 @@ index 00000000..763738dd
 +                    "ufc3 patch (with gpu_owned_start_depth): the defined depth start (colour transparent black) only for a colour surface the game cleared this "
 +                    "frame. A frame that draws over the last one's picture without clearing it - pause menu, submission minigame, round start - keeps the "
 +                    "2K14 refusal (the picture stays; the defined start blacked it out)");
++REXCVAR_DEFINE_BOOL(gpu_owned_start_depth_keep_record, true, "GPU/Native",
++                    "ufc3 patch (gpu_owned_start_depth_needs_clear): a depth start refused over an uncleared surface resumes the surface's colour record "
++                    "(the picture) with a depth of its own, cleared at the pass start, instead of dropping the draw (the VS screen's fighters)");
 +REXCVAR_DEFINE_INT32(gpu_owned_start_depth_clear_rule, 2, "GPU/Native",
 +                     "ufc3 patch (gpu_owned_start_depth_needs_clear): what counts as cleared - 1 a clear of the same surface (base and pitch) this frame, "
 +                     "2 every EDRAM tile of the start's box cleared this frame by any clear and not drawn on the truth path since, 3 both");
@@ -130684,6 +130690,53 @@ index 00000000..763738dd
 +      REXGPU_INFO("[native][owned-only] frame {}: depth start #{} refused - colour surface {} not cleared this frame (its picture is kept): ps {:016X} rect {},{}-{},{}",
 +                  frame_, g_ds_starts_kept, draw.color_info & 0xFFF, draw.pixel_shader_hash, rect[0], rect[1], rect[2], rect[3]);
 +    }
++    // (the refused start dropped its draw - in owned-only nothing below takes it. The surface's colour record, the picture, is resumed instead with a
++    // depth of its own defined as the defined start would: the draw is drawn over the kept picture.)
++    if (REXCVAR_GET(gpu_owned_start_depth_keep_record) && !owned_pending_.valid && rect[0] >= 0 && rect[1] >= 0) {
++      const uint32_t kpitch = std::max(1u, ((draw.surface_info & 0x3FFF) * draw.truth_sx + 79) / 80);
++      const auto fits = [&](const OwnedPass& q) {
++        return q.base == (draw.color_info & 0xFFF) && q.pitch_tiles == kpitch && q.kind == uint32_t(draw.truth_class) && q.committed && !q.rec_colour_gone &&
++               rect[2] <= int32_t(q.host_width) && rect[3] <= int32_t(q.host_height) && q.image >= 0 && size_t(q.image) < owned_images_.size() &&
++               owned_images_[q.image].framebuffer_depth != VK_NULL_HANDLE;
++      };
++      const auto take = [&](OwnedPass&& q) {
++        const OwnedDeadDClearRec* dc = DeadDClearFor(draw.truth_depth, truth_claim_epoch_);
++        uint32_t svalue = dc && dc->stencil_written ? dc->stencil : 0u, so = 0;
++        if (StencilOnlyFor(OwnedSlotKey(draw.truth_depth).base, so)) svalue = so;
++        owned_pending_ = std::move(q);
++        OwnedPass& rp = owned_pending_;
++        rp.valid = true;
++        rp.committed = true;
++        rp.open = false;
++        rp.depth = rp.stencil = true;
++        rp.depth_slot = draw.truth_depth;
++        rp.rec_depth_gone = false;
++        rp.depth_tick = ++owned_tick_;
++        rp.draws_since_depth = 0;
++        rp.depth_init = true;
++        rp.depth_init_value = {dc ? dc->depth : 1.0f, svalue};
++        rp.graph_snap = false;
++        static uint64_t kept = 0;
++        if (++kept <= 8 || (kept & (kept - 1)) == 0) {
++          REXGPU_INFO("[native][owned-only] frame {}: depth start over an uncleared surface #{}: its colour record resumed with a defined depth ({} / {}): ps {:016X} surface {}/{}",
++                      frame_, kept, rp.depth_init_value.depth, svalue, draw.pixel_shader_hash, rp.base, kpitch);
++        }
++        ctx.start = kOwnedStartResumed;
++        return true;
++      };
++      for (size_t pj = owned_parked_.size(); pj-- > 0;) {
++        if (!fits(owned_parked_[pj])) continue;
++        OwnedPass q = std::move(owned_parked_[pj]);
++        owned_parked_.erase(owned_parked_.begin() + pj);
++        return take(std::move(q));
++      }
++      for (size_t ri = owned_newest_.size(); ri-- > 0;) {
++        if (!fits(owned_newest_[ri])) continue;
++        OwnedPass q = std::move(owned_newest_[ri]);
++        owned_newest_.erase(owned_newest_.begin() + ri);
++        return take(std::move(q));
++      }
++    }
 +    ctx.reason = kOwnedReasonStart;
 +    ctx.detail = "depth start over a surface not cleared this frame";
 +    return false;
@@ -130897,10 +130950,10 @@ index 00000000..763738dd
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_steps.cpp b/src/graphics/vulkan/native/owned_steps.cpp
 new file mode 100644
-index 00000000..471aac5d
+index 00000000..1985f4e3
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_steps.cpp
-@@ -0,0 +1,8595 @@
+@@ -0,0 +1,8603 @@
 +// wwe2k14 patch (Session 80, OWN_RENDERER_PLAN.md "The shadows" step 2; gpu_native_own_steps). Owned steps: a pass of
 +// the 360's frame whose output is only ever read through its copy, drawn into an exact-size image of ours instead of
 +// the truth images. On the console such a draw goes into an EDRAM surface laid out in 80-pixel tiles (a 256x256
@@ -132714,6 +132767,14 @@ index 00000000..471aac5d
 +    cb.CmdVkBeginRenderPass(&begin_info, VK_SUBPASS_CONTENTS_INLINE);
 +    p.open = true;
 +    p.started = true;
++    if (p.depth_init && p.depth) {  // (ufc3, gpu_owned_start_depth_keep_record: the depth the resumed colour record was given, defined before its first draw)
++      VkClearAttachment c = {};
++      c.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | (p.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
++      c.clearValue.depthStencil = p.depth_init_value;
++      const VkClearRect cr = {{{0, 0}, {o.width, o.height}}, 0, 1};
++      cb.CmdVkClearAttachments(1, &c, 1, &cr);
++    }
++    p.depth_init = false;
 +  }
 +  // (Session 82, CPU: only the state that differs from what this render pass of ours has bound - the truth path's
 +  // dedupe, for the owned pass. gpu_native_owned_frame_dedupe off: every command, as before.)
