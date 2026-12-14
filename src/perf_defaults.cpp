@@ -92,6 +92,14 @@ constexpr Flag kPerfDefaults[] = {
     {"vulkan_texture_sample_written_early", "true"},
     {"vulkan_texture_load_eager", "true"},
     {"vulkan_texture_load_direct_depth", "true"},
+    // ufc3 (2026-12-14, 720p fight capture): per frame the frame-end page clear made ~1660 pages be hashed again and
+    // re-watched (~2 ms of the GPU thread, plus an mprotect each), and none of them had changed ("clear + changed
+    // 0", "stale with clear_memory_page_state=false: 0 in total"). Xenia's default is false too.
+    {"clear_memory_page_state", "false"},
+    // Fewer mprotect calls for the ~390 write watches a frame (joined runs; never a lost invalidation).
+    {"gpu_protect_batch", "true"},
+    // Loads that rewrite the whole image (~11 a frame) start from the undefined layout: no preserve of old contents.
+    {"vulkan_texture_load_discard_old", "true"},
 };
 // TRUE NATIVE: the 2K15 run's gpu_native* / owned-frame flags (docs/perf_true_native_2k15.txt) minus the four crowd
 // flags (WWE shader hashes), plus gpu_native 2 (the 2K15 game code turned that on through its D3D-layer hook).

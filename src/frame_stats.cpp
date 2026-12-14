@@ -166,9 +166,10 @@ void PollLiveFlags(std::chrono::steady_clock::time_point now) {
 void Run() {
   using clock = std::chrono::steady_clock;
   auto& ev = rex::perf::frame_events::Get();
-  if (REXCVAR_GET(ufc3_fps_stats)) ev.measure_gpu.store(true, std::memory_order_relaxed);
-
   std::string csv_path = rex::cvar::GetFlagByName("perf_log_csv");
+  // The GPU time (timestamp queries) is measured for the overlay and for the CSV's gpu_ms column (it stayed 0 when
+  // only the CSV was on).
+  if (REXCVAR_GET(ufc3_fps_stats) || !csv_path.empty()) ev.measure_gpu.store(true, std::memory_order_relaxed);
   FILE* csv = csv_path.empty() ? nullptr : fopen(csv_path.c_str(), "w");
   if (csv) {
     fputs("time_s,fps,frame_ms,last_gap_ms,gpu_ms\n", csv);
