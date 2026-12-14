@@ -294,8 +294,8 @@ public class LauncherActivity extends Activity {
                 + "(medido no POCO F8 Pro). Os lutadores ficam um pouco mais claros. O resto da imagem não muda.",
                 "shadows", new String[] {"Ligadas", "Desligadas"}, new String[] {"on", "off"}, "off");
         section("RENDERIZADOR");
-        toggle("TRUE NATIVE (experimental)", "O TRUE NATIVE completo: o jogo entrega o desenho direto ao renderizador (gancho na camada D3D do jogo, como no 2K15), "
-                + "sem passar pelo processador de comandos do Xbox 360. Primeira versão no UFC 3: se a imagem ficar errada, desligue.", "true_native", false);
+        toggle("TRUE NATIVE", "O TRUE NATIVE completo: o jogo entrega o desenho direto ao renderizador (gancho na camada D3D do jogo, como no 2K15), "
+                + "sem passar pelo processador de comandos do Xbox 360. Menos trabalho de GPU e CPU.", "true_native", true);
         toggle("Resolve nativo (experimental)", "As cópias da imagem renderizada para texturas (reflexos, telões, efeitos) "
                 + "saem direto da imagem da GPU para a textura, numa passada só, sem a cópia intermediária e sem recarregar a textura. "
                 + "Menos trabalho para a GPU. Primeira versão: se alguma textura ficar errada, desligue.", "native_resolve", false);
@@ -488,7 +488,7 @@ public class LauncherActivity extends Activity {
         args.add("--vsync=" + prefs.getBoolean("vsync", true));
         args.add("--ufc3_fps=" + prefs.getString("game_fps", "60"));
         if (prefs.getString("shadows", "off").equals("off")) args.add("--ufc3_shadows=false");
-        if (prefs.getBoolean("true_native", false)) args.add("--ufc3_true_native=true");
+        if (prefs.getBoolean("true_native", true)) args.add("--ufc3_true_native=true");
         if (prefs.getBoolean("native_resolve", false)) args.add("--vulkan_native_resolve=2");
         if (!prefs.getBoolean("perf_hint", true)) args.add("--ufc3_perf_hint=false");
         boolean fps = prefs.getBoolean("fps_overlay", false);

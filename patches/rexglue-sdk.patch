@@ -130297,10 +130297,10 @@ index 00000000..e4c726a4
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/native/owned_start.cpp b/src/graphics/vulkan/native/owned_start.cpp
 new file mode 100644
-index 00000000..67854cdd
+index 00000000..c0e264b2
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_start.cpp
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,665 @@
 +// wwe2k14 patch (Session 82, the owned match frame, P0): the pass starts the base cases (cleared, covered -
 +// OwnedTakeDraw) do not give. Docs: docs\native\OWNED_FRAME_DESIGN.md sections 0 and 3.2; CLAUDE.md hard rule 6
 +// (never keep a 360 quirk just to match it).
@@ -130354,6 +130354,9 @@ index 00000000..67854cdd
 +REXCVAR_DEFINE_BOOL(gpu_owned_start_depth_keep_record, true, "GPU/Native",
 +                    "ufc3 patch (gpu_owned_start_depth_needs_clear): a depth start refused over an uncleared surface resumes the surface's colour record "
 +                    "(the picture) with a depth of its own, cleared at the pass start, instead of dropping the draw (the VS screen's fighters)");
++REXCVAR_DEFINE_BOOL(gpu_owned_start_depth_opaque_cover, true, "GPU/Native",
++                    "ufc3 patch (gpu_owned_start_depth_needs_clear): an opaque draw (blend ONE/ZERO, every channel written) covering the start's whole box "
++                    "gets the defined start without the clear test - it replaces every pixel, so no picture is lost (the knockout / result screens' glow)");
 +REXCVAR_DEFINE_INT32(gpu_owned_start_depth_clear_rule, 2, "GPU/Native",
 +                     "ufc3 patch (gpu_owned_start_depth_needs_clear): what counts as cleared - 1 a clear of the same surface (base and pitch) this frame, "
 +                     "2 every EDRAM tile of the start's box cleared this frame by any clear and not drawn on the truth path since, 3 both");
@@ -130660,7 +130663,22 @@ index 00000000..67854cdd
 +  // (ufc3, gpu_owned_start_depth_needs_clear: nothing of ours holds the surface; a defined depth start would begin its colour as transparent black. Right
 +  // only when the game cleared that colour surface this frame (fighter select: the resolve's clear); else the frame draws over the last frame's picture
 +  // and the start blacks it out - refused as without gpu_owned_start_depth.)
-+  if (ds_start && REXCVAR_GET(gpu_owned_start_depth_needs_clear) && ![&] {
++  // (ufc3, gpu_owned_start_depth_opaque_cover: an opaque draw - blend ONE / ZERO for colour and alpha, every channel written - whose geometry covers the
++  // whole box replaces every pixel the defined start would black out: nothing of the old picture survives it, so the start is exact and the rule is not
++  // asked. Run ufc3_018: a 64x128 surface (base 0, aliasing the scene's tiles) drawn ~15 times a frame this way was refused, its draws dropped and its
++  // copies left with old bytes - the striped glow over the knockout, the replay and the result screens.)
++  const bool opaque_cover = ds_start && REXCVAR_GET(gpu_owned_start_depth_opaque_cover) && draw.blend_control == 0x00010001u &&
++                            (draw.color_write_mask & 0xF) == 0xF && draw.cover[2] > draw.cover[0] && draw.cover[3] > draw.cover[1] &&
++                            draw.cover[0] <= 0 && draw.cover[1] <= 0 && draw.cover[2] * int32_t(scale_x) >= rect[2] &&
++                            draw.cover[3] * int32_t(scale_y) >= rect[3];
++  if (opaque_cover) {
++    static uint64_t opaque_taken = 0;
++    if (++opaque_taken <= 8 || (opaque_taken & (opaque_taken - 1)) == 0) {
++      REXGPU_INFO("[native][owned-only] frame {}: depth start #{} of an opaque draw covering its box: defined without the clear rule: ps {:016X} surface {}/{} rect {},{}-{},{}",
++                  frame_, opaque_taken, draw.pixel_shader_hash, draw.color_info & 0xFFF, draw.surface_info & 0x3FFF, rect[0], rect[1], rect[2], rect[3]);
++    }
++  }
++  if (ds_start && !opaque_cover && REXCVAR_GET(gpu_owned_start_depth_needs_clear) && ![&] {
 +        uint32_t scx = 1, scy = 1;
 +        command_processor_.NativeResolutionScale(scx, scy);
 +        // (the box the defined start blacks out: from the origin, as the pass's image is made below)
@@ -130950,10 +130968,10 @@ index 00000000..67854cdd
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_steps.cpp b/src/graphics/vulkan/native/owned_steps.cpp
 new file mode 100644
-index 00000000..1985f4e3
+index 00000000..0850c2cc
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_steps.cpp
-@@ -0,0 +1,8603 @@
+@@ -0,0 +1,8621 @@
 +// wwe2k14 patch (Session 80, OWN_RENDERER_PLAN.md "The shadows" step 2; gpu_native_own_steps). Owned steps: a pass of
 +// the 360's frame whose output is only ever read through its copy, drawn into an exact-size image of ours instead of
 +// the truth images. On the console such a draw goes into an EDRAM surface laid out in 80-pixel tiles (a 256x256
@@ -131279,6 +131297,9 @@ index 00000000..1985f4e3
 +REXCVAR_DEFINE_BOOL(gpu_owned_stencil_clear_in_pass, false, "GPU/Native",
 +                    "ufc3 patch (owned-only, D3dClear): a stencil-only record clear of the depth surface the pending owned pass keeps with its stencil is "
 +                    "cleared inside that pass (vkCmdClearAttachments). Off = the 2K14 behaviour: a stencil-only clear is lost (counted)");
++REXCVAR_DEFINE_BOOL(gpu_owned_stencil_clear_adopt, false, "GPU/Native",
++                    "ufc3 patch (with gpu_owned_stencil_clear_in_pass): a stencil-only clear of the whole box of a pass that keeps depth but no defined "
++                    "stencil is taken too, and the pass keeps stencil from then on. Off = refused (reason 4), the clear is lost");
 +REXCVAR_DEFINE_BOOL(gpu_owned_wb_convert, false, "GPU/Native",
 +                    "ufc3 patch (owned-only, OwnedTakeResolve): copies the owned frame lost are written into guest memory from our image instead (the texture "
 +                    "loads them): a k_16_16 / k_16_16_16_16 pass copied into a k_8 texture (the resolve's conversion), and a rectangle into a texture no page "
@@ -133161,7 +133182,7 @@ index 00000000..1985f4e3
 +  // (A committed pass - a copy was taken - still takes draws while its render pass is open; the clear joins it the same way,
 +  // with the same bookkeeping below. 98% of the refusals in the first TRUE NATIVE fight were this case.)
 +  if (p.committed && !p.open) return refuse(3);
-+  if (!p.depth || !p.stencil) return refuse(4);
++  if (!p.depth) return refuse(4);
 +  if (p.depth_slot != draw.truth_depth) return refuse(5);
 +  if (p.pitch_tiles != pitch) return refuse(6);
 +  if (p.dres || p.half || draw.truth_sx != 1 || draw.truth_sy != 1 || p.image < 0) return refuse(7);
@@ -133172,6 +133193,12 @@ index 00000000..1985f4e3
 +  rect[2] = std::clamp(rect[2], rect[0], int32_t(p.host_width));
 +  rect[3] = std::clamp(rect[3], rect[1], int32_t(p.host_height));
 +  if (rect[2] <= rect[0] || rect[3] <= rect[1]) return refuse(8);
++  // (ufc3 patch, gpu_owned_stencil_clear_adopt) A pass that keeps depth but no defined stencil: the image has a stencil aspect (post_ds_format_ is
++  // D32S8 / D24S8, loaded and stored with the depth), its content is just not known. A clear of the WHOLE box defines it: taken, and the pass keeps
++  // stencil from here, so the stencil-tested draws after it join instead of starting over. A part of the box is still refused (reason 4).
++  const bool whole = rect[0] == 0 && rect[1] == 0 && rect[2] == int32_t(p.host_width) && rect[3] == int32_t(p.host_height);
++  const bool adopt = !p.stencil && whole && REXCVAR_GET(gpu_owned_stencil_clear_adopt);
++  if (!p.stencil && !adopt) return refuse(4);
 +  if (!p.open && !OwnedResumeNow()) return refuse(9);
 +  VkClearAttachment clear = {};
 +  clear.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
@@ -133179,6 +133206,15 @@ index 00000000..1985f4e3
 +  const VkClearRect clear_rect = {{{rect[0], rect[1]}, {uint32_t(rect[2] - rect[0]), uint32_t(rect[3] - rect[1])}}, 0, 1};
 +  command_processor_.deferred_command_buffer().CmdVkClearAttachments(1, &clear, 1, &clear_rect);
 +  p.draws_stencil = true;
++  if (adopt) {
++    p.stencil = true;
++    static uint64_t adopted = 0;
++    ++adopted;
++    if ((adopted & (adopted - 1)) == 0) {
++      REXGPU_INFO("[native][owned-only] frame {}: stencil-only clear #{} defined the stencil of a pass that kept none (whole box {}x{}, depth slot {})",
++                  frame_, adopted, p.host_width, p.host_height, p.depth_slot);
++    }
++  }
 +  p.last_tick = ++owned_tick_;
 +  p.depth_tick = p.last_tick;
 +  ++p.draws_since_depth;  // (the stencil changed since the last depth copy: the restore skip's proof no longer holds)

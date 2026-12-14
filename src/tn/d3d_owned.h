@@ -92,6 +92,8 @@ inline void ApplyGameConstants() {
   SetIfDefault("gpu_owned_rect_page_new", "true");
   // UFC's stencil-only Clear calls (~6 a frame, lost): cleared inside the open owned pass that keeps that stencil.
   SetIfDefault("gpu_owned_stencil_clear_in_pass", "true");
+  // ~1k a fight were still lost: the pass kept depth but no defined stencil. A clear of its whole box defines it (and the pass keeps stencil after).
+  SetIfDefault("gpu_owned_stencil_clear_adopt", "true");
   // Fight black: draws refused for good (k_16_16_16_16_FLOAT targets, ~80 a frame) held EVERY frame back as "async placeholders" in the typed
   // draw entry, so nothing was presented ("swaps given our image 0"). Refused claims no longer hold the frame.
   SetIfDefault("gpu_owned_refused_no_hold", "true");
