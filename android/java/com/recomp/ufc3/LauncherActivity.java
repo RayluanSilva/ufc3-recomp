@@ -305,7 +305,7 @@ public class LauncherActivity extends Activity {
                 new String[] {"auto", "1", "4", "3", "5", "6", "9"}, "auto");
         section("DESEMPENHO");
         toggle("Ajustes de desempenho", "As otimizações de GPU e de envio de quadros do port do WWE 2K15 (as que não dependem do jogo). Desligue só para testar.", "perf_defaults", true);
-        toggle("Dica de desempenho para a CPU", "Avisa o Android (ADPF) quais threads do jogo são pesadas e que a meta é 60 fps, para ele subir o clock na hora certa.", "perf_hint", true);
+        toggle("Dica de desempenho para a CPU", "Avisa o Android (ADPF) quais threads do jogo são pesadas e a meta de fps (30 ou 60, a que o jogo está usando), para ele subir o clock na hora certa.", "perf_hint", true);
         toggle("Mostrar FPS na tela", "Quadros por segundo e tempo da GPU no canto da tela, durante o jogo.", "fps_overlay", false);
         toggle("Registro de desempenho (CSV)", "Grava FPS e tempo de quadro a cada segundo em Android/data/com.recomp.ufc3/files/logs/perf.csv.", "perf_csv", false);
         section("DRIVER DE VÍDEO");

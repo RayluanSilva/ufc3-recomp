@@ -3758,7 +3758,7 @@ index 00000000..1a055481
 +
 +}  // namespace rex::graphics
 diff --git a/include/rex/graphics/pipeline/texture/cache.h b/include/rex/graphics/pipeline/texture/cache.h
-index d26cd4fb..84f59f02 100644
+index d26cd4fb..07b5e770 100644
 --- a/include/rex/graphics/pipeline/texture/cache.h
 +++ b/include/rex/graphics/pipeline/texture/cache.h
 @@ -1,4 +1,5 @@
@@ -3988,7 +3988,7 @@ index d26cd4fb..84f59f02 100644
      // Watch handles for the memory ranges.
      SharedMemory::WatchHandle base_watch_handle_ = nullptr;
      SharedMemory::WatchHandle mips_watch_handle_ = nullptr;
-@@ -423,6 +556,10 @@ class TextureCache {
+@@ -423,6 +556,12 @@ class TextureCache {
      kLoadShaderIndexCTX1,
      kLoadShaderIndexDepthUnorm,
      kLoadShaderIndexDepthFloat,
@@ -3996,10 +3996,12 @@ index d26cd4fb..84f59f02 100644
 +    kLoadShaderIndexDXT1ToASTC4x4,
 +    kLoadShaderIndexDXT5AToEACR11,
 +    kLoadShaderIndexDXNToEACRG11,
++    // ufc3 patch: DXT5 -> ASTC 4x4 (dual plane, vulkan_texture_transcode_dxt5).
++    kLoadShaderIndexDXT5ToASTC4x4,
  
      kLoadShaderCount,
      kLoadShaderIndexUnknown = kLoadShaderCount,
-@@ -475,7 +612,12 @@ class TextureCache {
+@@ -475,7 +614,12 @@ class TextureCache {
    explicit TextureCache(const RegisterFile& register_file, SharedMemory& shared_memory,
                          uint32_t draw_resolution_scale_x, uint32_t draw_resolution_scale_y);
  
@@ -4013,7 +4015,7 @@ index d26cd4fb..84f59f02 100644
    SharedMemory& shared_memory() const { return shared_memory_; }
  
    // May be called for purposes like clearing the cache, as well as in the
-@@ -515,6 +657,14 @@ class TextureCache {
+@@ -515,6 +659,14 @@ class TextureCache {
    // create the texture - if it's nullptr, occasionally a recreation attempt
    // should be made.
    Texture* FindOrCreateTexture(TextureKey key);
@@ -4028,7 +4030,7 @@ index d26cd4fb..84f59f02 100644
  
    static const LoadShaderInfo& GetLoadShaderInfo(LoadShaderIndex load_shader_index) {
      assert_true(load_shader_index < kLoadShaderCount);
-@@ -527,6 +677,8 @@ class TextureCache {
+@@ -527,6 +679,8 @@ class TextureCache {
    // into the texture object.
    virtual bool LoadTextureDataFromResidentMemoryImpl(Texture& texture, bool load_base,
                                                       bool load_mips) = 0;
@@ -4037,7 +4039,7 @@ index d26cd4fb..84f59f02 100644
  
    // Converts a texture fetch constant to a texture key, normalizing and
    // validating the values, or creating an invalid key, and also gets the
-@@ -547,7 +699,71 @@ class TextureCache {
+@@ -547,7 +701,71 @@ class TextureCache {
    // implementation to update the internal dependencies of the binding.
    virtual void UpdateTextureBindingsImpl(uint32_t /*fetch_constant_mask*/) {}
  
@@ -4109,7 +4111,7 @@ index d26cd4fb..84f59f02 100644
    struct PendingTextureLoad {
      Texture* texture = nullptr;
      bool load_base = false;
-@@ -581,6 +797,8 @@ class TextureCache {
+@@ -581,6 +799,8 @@ class TextureCache {
                                          bool invalidated_by_gpu);
  
    const RegisterFile& register_file_;
@@ -4118,7 +4120,7 @@ index d26cd4fb..84f59f02 100644
    SharedMemory& shared_memory_;
    uint32_t draw_resolution_scale_x_;
    uint32_t draw_resolution_scale_y_;
-@@ -592,6 +810,8 @@ class TextureCache {
+@@ -592,6 +812,8 @@ class TextureCache {
    // resolve data. uint32_t rather than uint64_t because parts of it can be sent
    // to shaders.
    std::unique_ptr<uint32_t[]> scaled_resolve_pages_;
@@ -4127,7 +4129,7 @@ index d26cd4fb..84f59f02 100644
    // Second level of the bit vector for faster rejection of non-scaled textures.
    // >> 12 for 4 KB pages, >> 5 for uint32_t level 1 bits, >> 6 for uint64_t
    // level 2 bits.
-@@ -619,6 +839,21 @@ class TextureCache {
+@@ -619,6 +841,21 @@ class TextureCache {
    // Bit vector with bits reset on fetch constant writes to avoid parsing fetch
    // constants again and again.
    uint32_t texture_bindings_in_sync_ = 0;
@@ -35343,7 +35345,7 @@ index e472251f..d6de652d 100644
    return translation.is_valid_;
  }
 diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
-index 76f5600c..0709fc3b 100644
+index 76f5600c..3aa1b3fb 100644
 --- a/src/graphics/pipeline/texture/cache.cpp
 +++ b/src/graphics/pipeline/texture/cache.cpp
 @@ -11,7 +11,10 @@
@@ -35416,7 +35418,7 @@ index 76f5600c..0709fc3b 100644
  namespace rex::graphics {
  
  const TextureCache::LoadShaderInfo TextureCache::load_shader_info_[kLoadShaderCount] = {
-@@ -202,6 +241,12 @@ const TextureCache::LoadShaderInfo TextureCache::load_shader_info_[kLoadShaderCo
+@@ -202,6 +241,14 @@ const TextureCache::LoadShaderInfo TextureCache::load_shader_info_[kLoadShaderCo
      {4, 4, 4, 3},
      // kDepthFloat
      {4, 4, 4, 3},
@@ -35426,10 +35428,12 @@ index 76f5600c..0709fc3b 100644
 +    {4, 4, 8, 2},
 +    // kDXNToEACRG11 (2 BC5 blocks -> 2 EAC RG11 blocks of 16 bytes)
 +    {4, 4, 16, 1},
++    // kDXT5ToASTC4x4 (ufc3: 2 BC3 blocks -> 2 ASTC blocks of 16 bytes)
++    {4, 4, 16, 1},
  };
  
  TextureCache::TextureCache(const RegisterFile& register_file, SharedMemory& shared_memory,
-@@ -279,6 +324,10 @@ void TextureCache::CompletedSubmissionUpdated(uint64_t completed_submission_inde
+@@ -279,6 +326,10 @@ void TextureCache::CompletedSubmissionUpdated(uint64_t completed_submission_inde
      if (texture->last_usage_submission_index() > completed_submission_index) {
        break;
      }
@@ -35440,7 +35444,7 @@ index 76f5600c..0709fc3b 100644
      if (!limit_hard_exceeded && (texture->last_usage_time() + limit_soft_lifetime) > current_time) {
        break;
      }
-@@ -316,6 +365,58 @@ void TextureCache::BeginFrame() {
+@@ -316,6 +367,58 @@ void TextureCache::BeginFrame() {
    // sure bindings are reset so a new attempt will surely be made if the texture
    // is requested again.
    ResetTextureBindings();
@@ -35499,7 +35503,7 @@ index 76f5600c..0709fc3b 100644
  }
  
  void TextureCache::MarkRangeAsResolved(uint32_t start_unscaled, uint32_t length_unscaled) {
-@@ -325,11 +426,36 @@ void TextureCache::MarkRangeAsResolved(uint32_t start_unscaled, uint32_t length_
+@@ -325,11 +428,36 @@ void TextureCache::MarkRangeAsResolved(uint32_t start_unscaled, uint32_t length_
    start_unscaled &= 0x1FFFFFFF;
    length_unscaled = std::min(length_unscaled, 0x20000000 - start_unscaled);
  
@@ -35541,7 +35545,7 @@ index 76f5600c..0709fc3b 100644
      auto global_lock = global_critical_region_.Acquire();
      for (uint32_t i = block_first; i <= block_last; ++i) {
        uint32_t add_bits = UINT32_MAX;
-@@ -339,14 +465,15 @@ void TextureCache::MarkRangeAsResolved(uint32_t start_unscaled, uint32_t length_
+@@ -339,14 +467,15 @@ void TextureCache::MarkRangeAsResolved(uint32_t start_unscaled, uint32_t length_
        if (i == block_last && (page_last & 31) != 31) {
          add_bits &= (UINT32_C(1) << ((page_last & 31) + 1)) - 1;
        }
@@ -35561,7 +35565,7 @@ index 76f5600c..0709fc3b 100644
  }
  
  uint32_t TextureCache::GuestToHostSwizzle(uint32_t guest_swizzle, uint32_t host_format_swizzle) {
-@@ -435,33 +562,409 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+@@ -435,33 +564,409 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
      }
    }
  
@@ -35862,7 +35866,8 @@ index 76f5600c..0709fc3b 100644
 +    if (texture) d3d_table.StoreTexture(entry_id, texture, bytes, d3d_table.epoch(), marks_now);
 +    return texture;
 +  };
-+
+ 
+-  if (texture_became_outdated_.exchange(false, std::memory_order_acquire)) {
 +  // wwe2k14 patch (Session 95, r6tex): see gpu_tex_bind_memo. gpu_d3d_textures_verify (on by default) is a function of the same words: a key it turned down comes back with no object and is not stored.
 +  const int32_t bind_memo_bits = REXCVAR_GET(gpu_tex_bind_memo);
 +  const bool bind_memo_on = (bind_memo_bits & 1) != 0;
@@ -35900,8 +35905,7 @@ index 76f5600c..0709fc3b 100644
 +    slot_memo->texture_marks = marks_now;
 +    return texture;
 +  };
- 
--  if (texture_became_outdated_.exchange(false, std::memory_order_acquire)) {
++
 +  // wwe2k14 patch (Session 7, TEXREQ): the settings are latched for this call, including the backend's part
 +  // of it (its override runs right after this), so they can be flipped at any time. _verify runs the full
 +  // path, checking what would have been skipped.
@@ -35973,7 +35977,7 @@ index 76f5600c..0709fc3b 100644
    std::vector<PendingTextureLoad> pending_texture_loads;
    std::vector<PendingSharedMemoryRange> pending_shared_memory_ranges;
    auto queue_pending_texture_load = [&](Texture* texture) {
-@@ -479,6 +982,7 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -479,6 +984,7 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
      if (!PrepareTextureLoad(*texture, pending_load, pending_ranges, pending_range_count)) {
        return;
      }
@@ -35981,7 +35985,7 @@ index 76f5600c..0709fc3b 100644
      pending_texture_loads.push_back(pending_load);
      for (size_t i = 0; i < pending_range_count; ++i) {
        pending_shared_memory_ranges.push_back(pending_ranges[i]);
-@@ -486,14 +990,100 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -486,14 +992,100 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
    };
    uint32_t textures_remaining = used_texture_mask & ~texture_bindings_in_sync_;
    uint32_t index = 0;
@@ -36085,7 +36089,7 @@ index 76f5600c..0709fc3b 100644
      texture_bindings_in_sync_ |= index_bit;
      if (!binding.key.is_valid) {
        if (old_key.is_valid) {
-@@ -503,7 +1093,33 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -503,7 +1095,33 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
        continue;
      }
      uint32_t old_host_swizzle = binding.host_swizzle;
@@ -36120,7 +36124,7 @@ index 76f5600c..0709fc3b 100644
  
      // Check if need to load the unsigned and the signed versions of the texture
      // (if the format is emulated with different host bit representations for
-@@ -518,6 +1134,9 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -518,6 +1136,9 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
          any_sign_is_signed != any_sign_was_signed) {
        bindings_changed |= index_bit;
      }
@@ -36130,7 +36134,7 @@ index 76f5600c..0709fc3b 100644
      bool load_unsigned_data = false, load_signed_data = false;
      if (IsSignedVersionSeparateForFormat(binding.key)) {
        // Can reuse previously loaded unsigned/signed versions if the key is the
-@@ -528,7 +1147,7 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -528,7 +1149,7 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
        // load).
        if (any_sign_is_not_signed) {
          if (key_changed || !any_sign_was_not_signed) {
@@ -36139,7 +36143,7 @@ index 76f5600c..0709fc3b 100644
            load_unsigned_data = true;
          }
        } else {
-@@ -548,17 +1167,56 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -548,17 +1169,56 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
        // Same resource for both unsigned and signed, but descriptor formats may
        // be different.
        if (key_changed) {
@@ -36197,7 +36201,7 @@ index 76f5600c..0709fc3b 100644
    }
  
    COUNT_profile_set("gpu/texture_cache/request_textures_pending_load_count",
-@@ -566,6 +1224,8 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -566,6 +1226,8 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
    COUNT_profile_set("gpu/texture_cache/request_textures_pending_range_count",
                      uint32_t(pending_shared_memory_ranges.size()));
  
@@ -36206,7 +36210,7 @@ index 76f5600c..0709fc3b 100644
    bool batched_shared_memory_request_succeeded = true;
    std::vector<std::pair<uint32_t, uint32_t>> pending_shared_memory_range_pairs;
    if (!pending_shared_memory_ranges.empty()) {
-@@ -573,13 +1233,28 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -573,13 +1235,28 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
      for (const PendingSharedMemoryRange& pending_range : pending_shared_memory_ranges) {
        pending_shared_memory_range_pairs.emplace_back(pending_range.start, pending_range.length);
      }
@@ -36235,7 +36239,7 @@ index 76f5600c..0709fc3b 100644
      }
    } else {
      for (const PendingTextureLoad& pending_load : pending_texture_loads) {
-@@ -588,11 +1263,75 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -588,11 +1265,75 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
        }
      }
    }
@@ -36311,7 +36315,7 @@ index 76f5600c..0709fc3b 100644
  const char* TextureCache::TextureKey::GetLogDimensionName(xenos::DataDimension dimension) {
    switch (dimension) {
      case xenos::DataDimension::k1D:
-@@ -663,6 +1402,8 @@ TextureCache::Texture::Texture(TextureCache& texture_cache, const TextureKey& ke
+@@ -663,6 +1404,8 @@ TextureCache::Texture::Texture(TextureCache& texture_cache, const TextureKey& ke
  }
  
  TextureCache::Texture::~Texture() {
@@ -36320,7 +36324,7 @@ index 76f5600c..0709fc3b 100644
    if (mips_watch_handle_) {
      texture_cache().shared_memory().UnwatchMemoryRange(mips_watch_handle_);
    }
-@@ -689,18 +1430,23 @@ TextureCache::Texture::~Texture() {
+@@ -689,18 +1432,23 @@ TextureCache::Texture::~Texture() {
  void TextureCache::Texture::MakeUpToDateAndWatch(
      const std::unique_lock<std::recursive_mutex>& global_lock) {
    SharedMemory& shared_memory = texture_cache().shared_memory();
@@ -36344,7 +36348,7 @@ index 76f5600c..0709fc3b 100644
      outdated_mask_.fetch_and(~kOutdatedBitMips, std::memory_order_release);
    }
  }
-@@ -732,6 +1478,40 @@ void TextureCache::Texture::MarkAsUsed() {
+@@ -732,6 +1480,40 @@ void TextureCache::Texture::MarkAsUsed() {
    texture_cache_.texture_used_last_ = this;
  }
  
@@ -36385,7 +36389,7 @@ index 76f5600c..0709fc3b 100644
  void TextureCache::Texture::WatchCallback(
      [[maybe_unused]] const std::unique_lock<std::recursive_mutex>& global_lock, bool is_mip) {
    if (is_mip) {
-@@ -751,6 +1531,8 @@ void TextureCache::WatchCallback(const std::unique_lock<std::recursive_mutex>& g
+@@ -751,6 +1533,8 @@ void TextureCache::WatchCallback(const std::unique_lock<std::recursive_mutex>& g
                                   void* context, void* data, uint64_t argument,
                                   bool invalidated_by_gpu) {
    Texture& texture = *static_cast<Texture*>(context);
@@ -36394,7 +36398,7 @@ index 76f5600c..0709fc3b 100644
    texture.WatchCallback(global_lock, argument != 0);
    texture.texture_cache().texture_became_outdated_.store(true, std::memory_order_release);
  }
-@@ -761,7 +1543,10 @@ void TextureCache::DestroyAllTextures(bool from_destructor) {
+@@ -761,7 +1545,10 @@ void TextureCache::DestroyAllTextures(bool from_destructor) {
    COUNT_profile_set("gpu/texture_cache/textures", 0);
  }
  
@@ -36406,7 +36410,7 @@ index 76f5600c..0709fc3b 100644
    // Check if the texture is a scaled resolve texture.
    if (IsDrawResolutionScaled() && key.tiled && IsScaledResolveSupportedForFormat(key)) {
      texture_util::TextureGuestLayout scaled_resolve_guest_layout = key.GetGuestLayout();
-@@ -863,6 +1648,7 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+@@ -863,6 +1650,7 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
    if (found_texture_it != textures_.end()) {
      return found_texture_it->second.get();
    }
@@ -36414,7 +36418,7 @@ index 76f5600c..0709fc3b 100644
  
    // Create the texture and add it to the map.
    Texture* texture;
-@@ -880,6 +1666,38 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+@@ -880,6 +1668,38 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
    return texture;
  }
  
@@ -36453,7 +36457,7 @@ index 76f5600c..0709fc3b 100644
  bool TextureCache::LoadTextureData(Texture& texture) {
    PendingTextureLoad pending_load;
    PendingSharedMemoryRange pending_ranges[2];
-@@ -892,6 +1710,7 @@ bool TextureCache::LoadTextureData(Texture& texture) {
+@@ -892,6 +1712,7 @@ bool TextureCache::LoadTextureData(Texture& texture) {
    for (size_t i = 0; i < pending_range_count; ++i) {
      pending_range_pairs[i] = std::make_pair(pending_ranges[i].start, pending_ranges[i].length);
    }
@@ -36461,7 +36465,7 @@ index 76f5600c..0709fc3b 100644
    if (!shared_memory().RequestRanges(pending_range_pairs, pending_range_count)) {
      return false;
    }
-@@ -1002,6 +1821,9 @@ void TextureCache::ResetTextureBindings(bool from_destructor) {
+@@ -1002,6 +1823,9 @@ void TextureCache::ResetTextureBindings(bool from_destructor) {
      bindings_reset |= UINT32_C(1) << i;
    }
    texture_bindings_in_sync_ &= ~bindings_reset;
@@ -36471,7 +36475,7 @@ index 76f5600c..0709fc3b 100644
    if (!from_destructor && bindings_reset) {
      UpdateTextureBindingsImpl(bindings_reset);
    }
-@@ -1109,6 +1931,9 @@ void TextureCache::ScaledResolveGlobalWatchCallback(
+@@ -1109,6 +1933,9 @@ void TextureCache::ScaledResolveGlobalWatchCallback(
        if (resolve_block_index == resolve_block_last && (resolve_page_last & 31) != 31) {
          resolve_keep_bits |= ~((UINT32_C(1) << ((resolve_page_last & 31) + 1)) - 1);
        }
@@ -37379,10 +37383,10 @@ index 00000000..a1ad4051
 +}
 diff --git a/src/graphics/shaders/vulkan_glsl/texture_transcode_cs.glsl b/src/graphics/shaders/vulkan_glsl/texture_transcode_cs.glsl
 new file mode 100644
-index 00000000..54e95d9e
+index 00000000..d73dd060
 --- /dev/null
 +++ b/src/graphics/shaders/vulkan_glsl/texture_transcode_cs.glsl
-@@ -0,0 +1,507 @@
+@@ -0,0 +1,632 @@
 +// wwe2k14 patch (Session 93, ASTC / EAC transcode): texture load shaders for GPUs without BC support. They do what
 +// texture_load_64bpb / texture_load_128bpb do (endian swap, untiling into the scratch buffer, the same push constants and
 +// the same two descriptor sets) and, on the way, re-encode the BC blocks into a block format that Mali / Adreno /
@@ -37390,6 +37394,7 @@ index 00000000..54e95d9e
 +//   TRANSCODE_BC1_ASTC   BC1 (DXT1)        -> ASTC 4x4 LDR  (128-bit blocks)  4 guest blocks per invocation
 +//   TRANSCODE_BC4_EAC    BC4 (DXT5A)       -> EAC R11       (64-bit blocks)   4 guest blocks per invocation
 +//   TRANSCODE_BC5_EAC    BC5 (DXN)         -> EAC RG11      (128-bit blocks)  2 guest blocks per invocation
++//   TRANSCODE_BC3_ASTC   BC3 (DXT5)        -> ASTC 4x4 LDR  (128-bit blocks)  2 guest blocks per invocation (ufc3)
 +// Test-only variants (tools/native/compute_test/transcode_test.py): COPY64 / COPY128 = the plain copy (proves the
 +// addressing against the shipped shaders), TEST_ONE_SET = both buffers in set 0 (the offline runner has one set; the
 +// game binds the destination at set 0 and the source at set 1, exactly like the shipped load shaders).
@@ -37491,9 +37496,9 @@ index 00000000..54e95d9e
 +}
 +
 +// ---------------------------------------------------------------------------------------------------------------------
-+// BC1 -> ASTC 4x4 LDR.
++// BC1 -> ASTC 4x4 LDR (and the parts BC3 -> ASTC shares: the trit table, Expand565).
 +// ---------------------------------------------------------------------------------------------------------------------
-+#ifdef TRANSCODE_BC1_ASTC
++#if defined(TRANSCODE_BC1_ASTC) || defined(TRANSCODE_BC3_ASTC)
 +
 +const uint kTritTable[61] = uint[61](
 +0x04020100u, 0x09080605u, 0x1211100Au, 0x18161514u, 0x07031A19u, 0x1B17130Bu,
@@ -37539,6 +37544,7 @@ index 00000000..54e95d9e
 +// Block mode 0x042: 4x4 weight grid, weight range 0..3 (2 bits), single plane. CEM 8 (RGB direct), 8-bit endpoints.
 +// Block mode 0x451: 4x4 grid, weight range 0..2 (one trit), DUAL plane (plane 0 = RGB, plane 1 = A, CCS = 3).
 +//   CEM 12 (RGBA direct), 7-bit endpoints (the largest range that fits: 128 - 19 config - 52 weight bits = 57 bits).
++#ifdef TRANSCODE_BC1_ASTC
 +#ifdef BC1_EMU_BC3
 +uvec4 TranscodeBC1(uint w0, uint w1) {
 +  uint c0 = w0 & 0xFFFFu;
@@ -37680,7 +37686,127 @@ index 00000000..54e95d9e
 +  return uvec4(blk[0], blk[1], blk[2], blk[3]);
 +}
 +#endif  // BC1_EMU_BC3
-+#endif
++#endif  // TRANSCODE_BC1_ASTC
++
++// ---------------------------------------------------------------------------------------------------------------------
++// ufc3: BC3 (DXT5) -> ASTC 4x4 LDR, so DXT5 textures take 1 byte a texel like on the 360 instead of RGBA8's 4.
++// Block mode 0x442: 4x4 grid, weight range 0..3 (2 bits), DUAL plane (plane 0 = RGB, plane 1 = A, CCS = 3 at bits 63:62).
++// CEM 12 (RGBA direct); 128 - 19 config - 64 weight bits = 45 bits for 8 endpoints = range 0..47 (one trit + 4 bits,
++// integer sequence encoded: m0 T1:0 m1 T3:2 m2 T4 m3 T6:5 m4 T7, then m5 T1:0 m6 T3:2 m7 T4).
++// Colour: BC3 always has four colours; its weights 0, 1/3, 2/3, 1 map to ASTC 0, 21, 43, 64 as in BC1. The endpoints are
++// the 565 colours at the nearest of the 48 levels (max error 4 of 255 offline, mean 2).
++// Alpha: the 8 BC4 levels become 4: the endpoints are the lowest and highest alpha the block uses, each texel takes the
++// nearest of the 4 levels. Blocks of 0 / 255 alpha (cut-outs) and opaque blocks stay exact; smooth gradients get 4 steps.
++// Checked offline (scratch astc_check.py) with an ASTC decoder written from the spec, itself checked on the BC1 encoder.
++// ---------------------------------------------------------------------------------------------------------------------
++#ifdef TRANSCODE_BC3_ASTC
++// Endpoint unquantization of range 0..47 (spec: T = D * 22 + B, B = dcb000dcb, T ^= A, (A & 0x80) | (T >> 2)).
++const uint kUnq48[48] = uint[48](
++    0u, 255u, 16u, 239u, 32u, 223u, 48u, 207u, 65u, 190u, 81u, 174u, 97u, 158u, 113u, 142u,
++    5u, 250u, 21u, 234u, 38u, 217u, 54u, 201u, 70u, 185u, 86u, 169u, 103u, 152u, 119u, 136u,
++    11u, 244u, 27u, 228u, 43u, 212u, 59u, 196u, 76u, 179u, 92u, 163u, 108u, 147u, 124u, 131u);
++
++uint Quant48(uint x) {
++  uint best = 0u;
++  int best_err = 1000;
++  for (uint v = 0u; v < 48u; ++v) {
++    int e = abs(int(kUnq48[v]) - int(x));
++    if (e < best_err) { best_err = e; best = v; }
++  }
++  return best;
++}
++
++uvec4 TranscodeBC3(uvec4 s) {
++  // s.xy = the BC4 alpha block, s.zw = the BC1-layout colour block.
++  uint r0 = s.x & 255u;
++  uint r1 = (s.x >> 8) & 255u;
++  uint lv[8];
++  lv[0] = r0;
++  lv[1] = r1;
++  if (r0 > r1) {
++    for (uint k = 2u; k < 8u; ++k) { lv[k] = ((8u - k) * r0 + (k - 1u) * r1 + 3u) / 7u; }
++  } else {
++    for (uint k = 2u; k < 6u; ++k) { lv[k] = ((6u - k) * r0 + (k - 1u) * r1 + 2u) / 5u; }
++    lv[6] = 0u;
++    lv[7] = 255u;
++  }
++  uint ilo = (s.x >> 16) | (s.y << 16);  // alpha index bits 0..31
++  uint ihi = s.y >> 16;                  // bits 32..47
++  uint av[16];
++  uint amin = 255u;
++  uint amax = 0u;
++  for (uint t = 0u; t < 16u; ++t) {
++    uint p = 3u * t;
++    uint i;
++    if (p + 3u <= 32u) {
++      i = (ilo >> p) & 7u;
++    } else if (p >= 32u) {
++      i = (ihi >> (p - 32u)) & 7u;
++    } else {
++      i = ((ilo >> p) | (ihi << (32u - p))) & 7u;
++    }
++    av[t] = lv[i];
++    amin = min(amin, av[t]);
++    amax = max(amax, av[t]);
++  }
++  uint qa0 = Quant48(amin);
++  uint qa1 = Quant48(amax);
++  uint ua0 = kUnq48[qa0];
++  uint ua1 = kUnq48[qa1];
++
++  uvec3 e0 = Expand565(s.z & 0xFFFFu);
++  uvec3 e1 = Expand565(s.z >> 16);
++  uvec3 q0 = uvec3(Quant48(e0.x), Quant48(e0.y), Quant48(e0.z));
++  uvec3 q1 = uvec3(Quant48(e1.x), Quant48(e1.y), Quant48(e1.z));
++  uint s0 = kUnq48[q0.x] + kUnq48[q0.y] + kUnq48[q0.z];
++  uint s1 = kUnq48[q1.x] + kUnq48[q1.y] + kUnq48[q1.z];
++  bool swp = s0 > s1;  // CEM 12 needs sum(e1) >= sum(e0), else blue contraction: swap and mirror the colour weights
++  uvec3 lo = swp ? q1 : q0;
++  uvec3 hi = swp ? q0 : q1;
++
++  uint blk[4] = uint[4](0x442u | (12u << 13), 0u, 0u, 0u);
++  uint vals[8] = uint[8](lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, qa0, qa1);
++  const uint kPow3[5] = uint[5](1u, 3u, 9u, 27u, 81u);
++  const uint kTShift[5] = uint[5](0u, 2u, 4u, 5u, 7u);
++  const uint kTBits[5] = uint[5](2u, 2u, 1u, 2u, 1u);
++  uint pos = 17u;
++  for (uint g = 0u; g < 2u; ++g) {
++    uint n = g == 0u ? 5u : 3u;
++    uint tv = 0u;
++    for (uint k = 0u; k < n; ++k) { tv += (vals[5u * g + k] >> 4) * kPow3[k]; }
++    uint T = TritCode(tv);
++    for (uint k = 0u; k < n; ++k) {
++      PutBits(blk, pos, 4u, vals[5u * g + k] & 15u);
++      pos += 4u;
++      PutBits(blk, pos, kTBits[k], (T >> kTShift[k]) & ((1u << kTBits[k]) - 1u));
++      pos += kTBits[k];
++    }
++  }
++  // pos == 62 here.
++
++  const uint kW[4] = uint[4](0u, 21u, 43u, 64u);
++  uint wl = 0u;  // weights of texels 0..7 (4 bits a texel: colour then alpha)
++  uint wh = 0u;  // texels 8..15
++  for (uint t = 0u; t < 16u; ++t) {
++    uint idx = (s.w >> (2u * t)) & 3u;
++    uint q = idx == 0u ? 0u : (idx == 1u ? 3u : (idx == 2u ? 1u : 2u));
++    if (swp) { q = 3u - q; }
++    uint best = 0u;
++    int best_err = 1000;
++    for (uint w = 0u; w < 4u; ++w) {
++      int d = abs(int((ua0 * (64u - kW[w]) + ua1 * kW[w] + 32u) >> 6) - int(av[t]));
++      if (d < best_err) { best_err = d; best = w; }
++    }
++    uint word = (q | (best << 2)) << (4u * (t & 7u));
++    if (t < 8u) { wl |= word; } else { wh |= word; }
++  }
++  blk[3] = bitfieldReverse(wl);  // weight bit k goes to block bit 127 - k
++  blk[2] = bitfieldReverse(wh);
++  blk[1] |= 3u << 30;            // CCS = 3 (alpha on plane 1), just below the 64 weight bits
++  return uvec4(blk[0], blk[1], blk[2], blk[3]);
++}
++#endif  // TRANSCODE_BC3_ASTC
++#endif  // TRANSCODE_BC1_ASTC || TRANSCODE_BC3_ASTC
 +
 +// ---------------------------------------------------------------------------------------------------------------------
 +// BC4 -> EAC R11 (one 64-bit block in, one out). EAC has only 16 fixed modifier tables, so the 8 evenly spaced BC4
@@ -37888,6 +38014,9 @@ index 00000000..54e95d9e
 +#elif defined(TRANSCODE_BC5_EAC)
 +  dst[di] = uvec4(TranscodeBC4(a.x, a.y), TranscodeBC4(a.z, a.w));
 +  dst[di + 1u] = uvec4(TranscodeBC4(b.x, b.y), TranscodeBC4(b.z, b.w));
++#elif defined(TRANSCODE_BC3_ASTC)
++  dst[di] = TranscodeBC3(a);
++  dst[di + 1u] = TranscodeBC3(b);
 +#endif
 +}
 diff --git a/src/graphics/shaders/vulkan_spirv/dlaa_motion_cs.h b/src/graphics/shaders/vulkan_spirv/dlaa_motion_cs.h
@@ -55427,6 +55556,964 @@ index 00000000..99093b49
 +    0x0004003D, 0x00000008, 0x0000014C, 0x00000020, 0x0004003D, 0x00000008, 0x0000014D, 0x00000108,
 +    0x00070050, 0x00000018, 0x0000014E, 0x00000146, 0x0000014B, 0x0000014C, 0x0000014D, 0x000200FE,
 +    0x0000014E, 0x00010038,
++};
+diff --git a/src/graphics/shaders/vulkan_spirv/texture_load_dxt5_astc4x4_cs.h b/src/graphics/shaders/vulkan_spirv/texture_load_dxt5_astc4x4_cs.h
+new file mode 100644
+index 00000000..209f5e12
+--- /dev/null
++++ b/src/graphics/shaders/vulkan_spirv/texture_load_dxt5_astc4x4_cs.h
+@@ -0,0 +1,952 @@
++// ufc3 patch: generated from ../texture_transcode_cs.glsl with
++// glslc -fshader-stage=comp --target-env=vulkan1.0 -DTRANSCODE_BC3_ASTC -O (Android NDK r29 shader-tools).
++
++const uint32_t texture_load_dxt5_astc4x4_cs[] = {
++    0x07230203, 0x00010000, 0x000D000A, 0x00000E1C, 0x00000000, 0x00020011, 0x00000001, 0x0006000B,
++    0x00000001, 0x4C534C47, 0x6474732E, 0x3035342E, 0x00000000, 0x0003000E, 0x00000000, 0x00000001,
++    0x0006000F, 0x00000005, 0x00000004, 0x6E69616D, 0x00000000, 0x000003F6, 0x00060010, 0x00000004,
++    0x00000011, 0x00000004, 0x00000020, 0x00000001, 0x00040047, 0x000003F6, 0x0000000B, 0x0000001C,
++    0x00050048, 0x000003F9, 0x00000000, 0x00000023, 0x00000000, 0x00050048, 0x000003F9, 0x00000001,
++    0x00000023, 0x00000004, 0x00050048, 0x000003F9, 0x00000002, 0x00000023, 0x00000008, 0x00050048,
++    0x000003F9, 0x00000003, 0x00000023, 0x0000000C, 0x00050048, 0x000003F9, 0x00000004, 0x00000023,
++    0x00000010, 0x00050048, 0x000003F9, 0x00000005, 0x00000023, 0x0000001C, 0x00050048, 0x000003F9,
++    0x00000006, 0x00000023, 0x00000020, 0x00050048, 0x000003F9, 0x00000007, 0x00000023, 0x00000024,
++    0x00030047, 0x000003F9, 0x00000002, 0x00040047, 0x0000047E, 0x00000006, 0x00000010, 0x00040048,
++    0x0000047F, 0x00000000, 0x00000018, 0x00050048, 0x0000047F, 0x00000000, 0x00000023, 0x00000000,
++    0x00030047, 0x0000047F, 0x00000003, 0x00040047, 0x00000481, 0x00000022, 0x00000001, 0x00040047,
++    0x00000481, 0x00000021, 0x00000000, 0x00040047, 0x00000495, 0x00000006, 0x00000010, 0x00040048,
++    0x00000496, 0x00000000, 0x00000019, 0x00050048, 0x00000496, 0x00000000, 0x00000023, 0x00000000,
++    0x00030047, 0x00000496, 0x00000003, 0x00040047, 0x00000498, 0x00000022, 0x00000000, 0x00040047,
++    0x00000498, 0x00000021, 0x00000000, 0x00040047, 0x000004A4, 0x0000000B, 0x00000019, 0x00020013,
++    0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00040015, 0x00000006, 0x00000020, 0x00000001,
++    0x00040015, 0x00000008, 0x00000020, 0x00000000, 0x00040020, 0x00000009, 0x00000007, 0x00000008,
++    0x00040017, 0x00000018, 0x00000008, 0x00000004, 0x0004002B, 0x00000008, 0x0000001F, 0x00000004,
++    0x0004001C, 0x00000020, 0x00000008, 0x0000001F, 0x00040020, 0x00000021, 0x00000007, 0x00000020,
++    0x00040017, 0x0000002D, 0x00000008, 0x00000003, 0x0004002B, 0x00000006, 0x0000003B, 0x00000005,
++    0x0004002B, 0x00000006, 0x00000044, 0x0000000B, 0x0004002B, 0x00000006, 0x00000048, 0x00000007,
++    0x0004002B, 0x00000006, 0x0000004B, 0x0000000E, 0x0004002B, 0x00000006, 0x0000004D, 0x00000002,
++    0x0004002B, 0x00000006, 0x00000050, 0x00000004, 0x0004002B, 0x00000006, 0x00000055, 0xFFFFFFF0,
++    0x0004002B, 0x00000006, 0x00000057, 0x00000001, 0x0004002B, 0x00000006, 0x0000005B, 0x0000000F,
++    0x0004002B, 0x00000006, 0x00000063, 0xFFFFFE00, 0x0004002B, 0x00000006, 0x00000065, 0x00000003,
++    0x0004002B, 0x00000006, 0x00000068, 0x00000010, 0x0004002B, 0x00000006, 0x0000006D, 0x000001C0,
++    0x0004002B, 0x00000006, 0x00000072, 0x00000008, 0x0004002B, 0x00000006, 0x00000079, 0x00000040,
++    0x0004002B, 0x00000006, 0x0000007D, 0x0000003F, 0x0004002B, 0x00000006, 0x00000099, 0x0000000A,
++    0x0004002B, 0x00000006, 0x0000009B, 0x0FFFFFFF, 0x0004002B, 0x00000006, 0x000000A2, 0x00000006,
++    0x0004002B, 0x00000006, 0x000000D3, 0xFFFFFFFE, 0x0004002B, 0x00000008, 0x000000E2, 0x00000001,
++    0x00020014, 0x000000E3, 0x0004002B, 0x00000008, 0x000000E6, 0x00000002, 0x0004002B, 0x00000008,
++    0x000000EC, 0x00FF00FF, 0x00040017, 0x000000EF, 0x00000006, 0x00000004, 0x0004002B, 0x00000008,
++    0x000000F3, 0xFF00FF00, 0x0004002B, 0x00000008, 0x000000FC, 0x00000003, 0x0004002B, 0x00000008,
++    0x00000110, 0x0000001F, 0x0004002B, 0x00000008, 0x0000011D, 0x00000020, 0x0004002B, 0x00000008,
++    0x0000012B, 0x0000003D, 0x0004001C, 0x0000012C, 0x00000008, 0x0000012B, 0x0004002B, 0x00000008,
++    0x0000012D, 0x04020100, 0x0004002B, 0x00000008, 0x0000012E, 0x09080605, 0x0004002B, 0x00000008,
++    0x0000012F, 0x1211100A, 0x0004002B, 0x00000008, 0x00000130, 0x18161514, 0x0004002B, 0x00000008,
++    0x00000131, 0x07031A19, 0x0004002B, 0x00000008, 0x00000132, 0x1B17130B, 0x0004002B, 0x00000008,
++    0x00000133, 0x200E0D0C, 0x0004002B, 0x00000008, 0x00000134, 0x25242221, 0x0004002B, 0x00000008,
++    0x00000135, 0x2A292826, 0x0004002B, 0x00000008, 0x00000136, 0x34323130, 0x0004002B, 0x00000008,
++    0x00000137, 0x39383635, 0x0004002B, 0x00000008, 0x00000138, 0x2B27233A, 0x0004002B, 0x00000008,
++    0x00000139, 0x2C3B3733, 0x0004002B, 0x00000008, 0x0000013A, 0x41402E2D, 0x0004002B, 0x00000008,
++    0x0000013B, 0x46454442, 0x0004002B, 0x00000008, 0x0000013C, 0x504A4948, 0x0004002B, 0x00000008,
++    0x0000013D, 0x55545251, 0x0004002B, 0x00000008, 0x0000013E, 0x5A595856, 0x0004002B, 0x00000008,
++    0x0000013F, 0x534B4743, 0x0004002B, 0x00000008, 0x00000140, 0x4D4C5B57, 0x0004002B, 0x00000008,
++    0x00000141, 0x8281804E, 0x0004002B, 0x00000008, 0x00000142, 0x88868584, 0x0004002B, 0x00000008,
++    0x00000143, 0x91908A89, 0x0004002B, 0x00000008, 0x00000144, 0x96959492, 0x0004002B, 0x00000008,
++    0x00000145, 0x839A9998, 0x0004002B, 0x00000008, 0x00000146, 0x97938B87, 0x0004002B, 0x00000008,
++    0x00000147, 0x8E8D8C9B, 0x0004002B, 0x00000008, 0x00000148, 0xA4A2A1A0, 0x0004002B, 0x00000008,
++    0x00000149, 0xA9A8A6A5, 0x0004002B, 0x00000008, 0x0000014A, 0xB2B1B0AA, 0x0004002B, 0x00000008,
++    0x0000014B, 0xB8B6B5B4, 0x0004002B, 0x00000008, 0x0000014C, 0xA7A3BAB9, 0x0004002B, 0x00000008,
++    0x0000014D, 0xBBB7B3AB, 0x0004002B, 0x00000008, 0x0000014E, 0xC0AEADAC, 0x0004002B, 0x00000008,
++    0x0000014F, 0xC5C4C2C1, 0x0004002B, 0x00000008, 0x00000150, 0xCAC9C8C6, 0x0004002B, 0x00000008,
++    0x00000151, 0xD4D2D1D0, 0x0004002B, 0x00000008, 0x00000152, 0xD9D8D6D5, 0x0004002B, 0x00000008,
++    0x00000153, 0xCBC7C3DA, 0x0004002B, 0x00000008, 0x00000154, 0xCCDBD7D3, 0x0004002B, 0x00000008,
++    0x00000155, 0x6160CECD, 0x0004002B, 0x00000008, 0x00000156, 0x66656462, 0x0004002B, 0x00000008,
++    0x00000157, 0x706A6968, 0x0004002B, 0x00000008, 0x00000158, 0x75747271, 0x0004002B, 0x00000008,
++    0x00000159, 0x7A797876, 0x0004002B, 0x00000008, 0x0000015A, 0x736B6763, 0x0004002B, 0x00000008,
++    0x0000015B, 0x6D6C7B77, 0x0004002B, 0x00000008, 0x0000015C, 0xE2E1E06E, 0x0004002B, 0x00000008,
++    0x0000015D, 0xE8E6E5E4, 0x0004002B, 0x00000008, 0x0000015E, 0xF1F0EAE9, 0x0004002B, 0x00000008,
++    0x0000015F, 0xF6F5F4F2, 0x0004002B, 0x00000008, 0x00000160, 0xE3FAF9F8, 0x0004002B, 0x00000008,
++    0x00000161, 0xF7F3EBE7, 0x0004002B, 0x00000008, 0x00000162, 0xEEEDECFB, 0x0004002B, 0x00000008,
++    0x00000163, 0x3C1E1D1C, 0x0004002B, 0x00000008, 0x00000164, 0x5D5C3E3D, 0x0004002B, 0x00000008,
++    0x00000165, 0x9E9D9C5E, 0x0004002B, 0x00000008, 0x00000166, 0xDCBEBDBC, 0x0004002B, 0x00000008,
++    0x00000167, 0x3F1FDEDD, 0x0004002B, 0x00000008, 0x00000168, 0xDFBF9F5F, 0x0004002B, 0x00000008,
++    0x00000169, 0x007E7D7C, 0x0040002C, 0x0000012C, 0x0000016A, 0x0000012D, 0x0000012E, 0x0000012F,
++    0x00000130, 0x00000131, 0x00000132, 0x00000133, 0x00000134, 0x00000135, 0x00000136, 0x00000137,
++    0x00000138, 0x00000139, 0x0000013A, 0x0000013B, 0x0000013C, 0x0000013D, 0x0000013E, 0x0000013F,
++    0x00000140, 0x00000141, 0x00000142, 0x00000143, 0x00000144, 0x00000145, 0x00000146, 0x00000147,
++    0x00000148, 0x00000149, 0x0000014A, 0x0000014B, 0x0000014C, 0x0000014D, 0x0000014E, 0x0000014F,
++    0x00000150, 0x00000151, 0x00000152, 0x00000153, 0x00000154, 0x00000155, 0x00000156, 0x00000157,
++    0x00000158, 0x00000159, 0x0000015A, 0x0000015B, 0x0000015C, 0x0000015D, 0x0000015E, 0x0000015F,
++    0x00000160, 0x00000161, 0x00000162, 0x00000163, 0x00000164, 0x00000165, 0x00000166, 0x00000167,
++    0x00000168, 0x00000169, 0x00040020, 0x0000016D, 0x00000007, 0x0000012C, 0x0004002B, 0x00000008,
++    0x00000173, 0x00000008, 0x0004002B, 0x00000008, 0x00000176, 0x000000FF, 0x0004002B, 0x00000008,
++    0x00000181, 0x0000003F, 0x0004002B, 0x00000008, 0x00000199, 0x00000000, 0x0004002B, 0x00000006,
++    0x0000019B, 0x000003E8, 0x0004002B, 0x00000008, 0x000001A3, 0x00000030, 0x0004001C, 0x000001A6,
++    0x00000008, 0x000001A3, 0x0004002B, 0x00000008, 0x000001A7, 0x00000010, 0x0004002B, 0x00000008,
++    0x000001A8, 0x000000EF, 0x0004002B, 0x00000008, 0x000001A9, 0x000000DF, 0x0004002B, 0x00000008,
++    0x000001AA, 0x000000CF, 0x0004002B, 0x00000008, 0x000001AB, 0x00000041, 0x0004002B, 0x00000008,
++    0x000001AC, 0x000000BE, 0x0004002B, 0x00000008, 0x000001AD, 0x00000051, 0x0004002B, 0x00000008,
++    0x000001AE, 0x000000AE, 0x0004002B, 0x00000008, 0x000001AF, 0x00000061, 0x0004002B, 0x00000008,
++    0x000001B0, 0x0000009E, 0x0004002B, 0x00000008, 0x000001B1, 0x00000071, 0x0004002B, 0x00000008,
++    0x000001B2, 0x0000008E, 0x0004002B, 0x00000008, 0x000001B3, 0x00000005, 0x0004002B, 0x00000008,
++    0x000001B4, 0x000000FA, 0x0004002B, 0x00000008, 0x000001B5, 0x00000015, 0x0004002B, 0x00000008,
++    0x000001B6, 0x000000EA, 0x0004002B, 0x00000008, 0x000001B7, 0x00000026, 0x0004002B, 0x00000008,
++    0x000001B8, 0x000000D9, 0x0004002B, 0x00000008, 0x000001B9, 0x00000036, 0x0004002B, 0x00000008,
++    0x000001BA, 0x000000C9, 0x0004002B, 0x00000008, 0x000001BB, 0x00000046, 0x0004002B, 0x00000008,
++    0x000001BC, 0x000000B9, 0x0004002B, 0x00000008, 0x000001BD, 0x00000056, 0x0004002B, 0x00000008,
++    0x000001BE, 0x000000A9, 0x0004002B, 0x00000008, 0x000001BF, 0x00000067, 0x0004002B, 0x00000008,
++    0x000001C0, 0x00000098, 0x0004002B, 0x00000008, 0x000001C1, 0x00000077, 0x0004002B, 0x00000008,
++    0x000001C2, 0x00000088, 0x0004002B, 0x00000008, 0x000001C3, 0x0000000B, 0x0004002B, 0x00000008,
++    0x000001C4, 0x000000F4, 0x0004002B, 0x00000008, 0x000001C5, 0x0000001B, 0x0004002B, 0x00000008,
++    0x000001C6, 0x000000E4, 0x0004002B, 0x00000008, 0x000001C7, 0x0000002B, 0x0004002B, 0x00000008,
++    0x000001C8, 0x000000D4, 0x0004002B, 0x00000008, 0x000001C9, 0x0000003B, 0x0004002B, 0x00000008,
++    0x000001CA, 0x000000C4, 0x0004002B, 0x00000008, 0x000001CB, 0x0000004C, 0x0004002B, 0x00000008,
++    0x000001CC, 0x000000B3, 0x0004002B, 0x00000008, 0x000001CD, 0x0000005C, 0x0004002B, 0x00000008,
++    0x000001CE, 0x000000A3, 0x0004002B, 0x00000008, 0x000001CF, 0x0000006C, 0x0004002B, 0x00000008,
++    0x000001D0, 0x00000093, 0x0004002B, 0x00000008, 0x000001D1, 0x0000007C, 0x0004002B, 0x00000008,
++    0x000001D2, 0x00000083, 0x0033002C, 0x000001A6, 0x000001D3, 0x00000199, 0x00000176, 0x000001A7,
++    0x000001A8, 0x0000011D, 0x000001A9, 0x000001A3, 0x000001AA, 0x000001AB, 0x000001AC, 0x000001AD,
++    0x000001AE, 0x000001AF, 0x000001B0, 0x000001B1, 0x000001B2, 0x000001B3, 0x000001B4, 0x000001B5,
++    0x000001B6, 0x000001B7, 0x000001B8, 0x000001B9, 0x000001BA, 0x000001BB, 0x000001BC, 0x000001BD,
++    0x000001BE, 0x000001BF, 0x000001C0, 0x000001C1, 0x000001C2, 0x000001C3, 0x000001C4, 0x000001C5,
++    0x000001C6, 0x000001C7, 0x000001C8, 0x000001C9, 0x000001CA, 0x000001CB, 0x000001CC, 0x000001CD,
++    0x000001CE, 0x000001CF, 0x000001D0, 0x000001D1, 0x000001D2, 0x00040020, 0x000001D5, 0x00000007,
++    0x000001A6, 0x0004001C, 0x000001F3, 0x00000008, 0x00000173, 0x00040020, 0x000001F4, 0x00000007,
++    0x000001F3, 0x0004002B, 0x00000006, 0x000001F6, 0x00000000, 0x0004002B, 0x00000008, 0x00000213,
++    0x00000007, 0x0004002B, 0x00000008, 0x00000220, 0x00000006, 0x0004001C, 0x0000026A, 0x00000008,
++    0x000001A7, 0x00040020, 0x0000026B, 0x00000007, 0x0000026A, 0x0004002B, 0x00000008, 0x00000294,
++    0x0000FFFF, 0x00040017, 0x000002E7, 0x000000E3, 0x00000003, 0x0004002B, 0x00000008, 0x000002F1,
++    0x00018442, 0x0004002B, 0x00000008, 0x00000304, 0x00000011, 0x0004001C, 0x00000322, 0x00000008,
++    0x000001B3, 0x0004002B, 0x00000008, 0x00000323, 0x00000009, 0x0008002C, 0x00000322, 0x00000324,
++    0x000000E2, 0x000000FC, 0x00000323, 0x000001C5, 0x000001AD, 0x00040020, 0x00000326, 0x00000007,
++    0x00000322, 0x0004002B, 0x00000008, 0x00000342, 0x0000000F, 0x0008002C, 0x00000322, 0x0000034E,
++    0x000000E6, 0x000000E6, 0x000000E2, 0x000000E6, 0x000000E2, 0x0008002C, 0x00000322, 0x00000351,
++    0x00000199, 0x000000E6, 0x0000001F, 0x000001B3, 0x00000213, 0x0004002B, 0x00000008, 0x000003A7,
++    0x00000040, 0x0007002C, 0x00000020, 0x000003A8, 0x00000199, 0x000001B5, 0x000001C7, 0x000003A7,
++    0x0004002B, 0x00000008, 0x000003E4, 0xC0000000, 0x00040020, 0x000003F5, 0x00000001, 0x0000002D,
++    0x0004003B, 0x000003F5, 0x000003F6, 0x00000001, 0x000A001E, 0x000003F9, 0x00000008, 0x00000008,
++    0x00000008, 0x00000008, 0x0000002D, 0x00000008, 0x00000008, 0x00000008, 0x00040020, 0x000003FA,
++    0x00000009, 0x000003F9, 0x0004003B, 0x000003FA, 0x000003FB, 0x00000009, 0x00040020, 0x000003FC,
++    0x00000009, 0x00000008, 0x00040017, 0x00000414, 0x00000008, 0x00000002, 0x00040020, 0x00000417,
++    0x00000009, 0x0000002D, 0x00040017, 0x0000041B, 0x000000E3, 0x00000002, 0x00040017, 0x00000421,
++    0x00000006, 0x00000003, 0x0003001D, 0x0000047E, 0x00000018, 0x0003001E, 0x0000047F, 0x0000047E,
++    0x00040020, 0x00000480, 0x00000002, 0x0000047F, 0x0004003B, 0x00000480, 0x00000481, 0x00000002,
++    0x00040020, 0x00000484, 0x00000002, 0x00000018, 0x0003001D, 0x00000495, 0x00000018, 0x0003001E,
++    0x00000496, 0x00000495, 0x00040020, 0x00000497, 0x00000002, 0x00000496, 0x0004003B, 0x00000497,
++    0x00000498, 0x00000002, 0x0006002C, 0x0000002D, 0x000004A4, 0x0000001F, 0x0000011D, 0x000000E2,
++    0x0007002C, 0x00000018, 0x00000DF2, 0x000000EC, 0x000000EC, 0x000000EC, 0x000000EC, 0x0007002C,
++    0x000000EF, 0x00000DF3, 0x00000072, 0x00000072, 0x00000072, 0x00000072, 0x0007002C, 0x00000018,
++    0x00000DF4, 0x000000F3, 0x000000F3, 0x000000F3, 0x000000F3, 0x0007002C, 0x000000EF, 0x00000DF5,
++    0x00000068, 0x00000068, 0x00000068, 0x00000068, 0x00050036, 0x00000002, 0x00000004, 0x00000000,
++    0x00000003, 0x000200F8, 0x00000005, 0x0004003B, 0x0000016D, 0x00000C26, 0x00000007, 0x0004003B,
++    0x000001D5, 0x00000C0A, 0x00000007, 0x0004003B, 0x000001D5, 0x00000BEA, 0x00000007, 0x0004003B,
++    0x000001D5, 0x00000BCA, 0x00000007, 0x0004003B, 0x000001D5, 0x00000BAA, 0x00000007, 0x0004003B,
++    0x000001D5, 0x00000B8A, 0x00000007, 0x0004003B, 0x000001D5, 0x00000B6A, 0x00000007, 0x0004003B,
++    0x000001D5, 0x00000B10, 0x00000007, 0x0004003B, 0x000001D5, 0x00000AF0, 0x00000007, 0x0004003B,
++    0x000001F4, 0x000008FC, 0x00000007, 0x0004003B, 0x0000026B, 0x00000906, 0x00000007, 0x0004003B,
++    0x000001D5, 0x0000090C, 0x00000007, 0x0004003B, 0x000001D5, 0x0000090E, 0x00000007, 0x0004003B,
++    0x000001D5, 0x0000091C, 0x00000007, 0x0004003B, 0x000001D5, 0x0000091D, 0x00000007, 0x0004003B,
++    0x000001D5, 0x0000091E, 0x00000007, 0x0004003B, 0x000001D5, 0x00000920, 0x00000007, 0x0004003B,
++    0x000001D5, 0x00000921, 0x00000007, 0x0004003B, 0x000001D5, 0x00000922, 0x00000007, 0x0004003B,
++    0x000001F4, 0x00000927, 0x00000007, 0x0004003B, 0x00000326, 0x0000092D, 0x00000007, 0x0004003B,
++    0x00000021, 0x00000931, 0x00000007, 0x0004003B, 0x00000326, 0x00000935, 0x00000007, 0x0004003B,
++    0x00000326, 0x00000936, 0x00000007, 0x0004003B, 0x00000021, 0x00000937, 0x00000007, 0x0004003B,
++    0x00000326, 0x0000093A, 0x00000007, 0x0004003B, 0x00000326, 0x0000093C, 0x00000007, 0x0004003B,
++    0x00000021, 0x00000948, 0x00000007, 0x0004003B, 0x00000021, 0x00000949, 0x00000007, 0x0004003B,
++    0x0000016D, 0x000008B0, 0x00000007, 0x0004003B, 0x000001D5, 0x00000894, 0x00000007, 0x0004003B,
++    0x000001D5, 0x00000874, 0x00000007, 0x0004003B, 0x000001D5, 0x00000854, 0x00000007, 0x0004003B,
++    0x000001D5, 0x00000834, 0x00000007, 0x0004003B, 0x000001D5, 0x00000814, 0x00000007, 0x0004003B,
++    0x000001D5, 0x000007F4, 0x00000007, 0x0004003B, 0x000001D5, 0x0000079A, 0x00000007, 0x0004003B,
++    0x000001D5, 0x0000077A, 0x00000007, 0x0004003B, 0x000001F4, 0x00000586, 0x00000007, 0x0004003B,
++    0x0000026B, 0x00000590, 0x00000007, 0x0004003B, 0x000001D5, 0x00000596, 0x00000007, 0x0004003B,
++    0x000001D5, 0x00000598, 0x00000007, 0x0004003B, 0x000001D5, 0x000005A6, 0x00000007, 0x0004003B,
++    0x000001D5, 0x000005A7, 0x00000007, 0x0004003B, 0x000001D5, 0x000005A8, 0x00000007, 0x0004003B,
++    0x000001D5, 0x000005AA, 0x00000007, 0x0004003B, 0x000001D5, 0x000005AB, 0x00000007, 0x0004003B,
++    0x000001D5, 0x000005AC, 0x00000007, 0x0004003B, 0x000001F4, 0x000005B1, 0x00000007, 0x0004003B,
++    0x00000326, 0x000005B7, 0x00000007, 0x0004003B, 0x00000021, 0x000005BB, 0x00000007, 0x0004003B,
++    0x00000326, 0x000005BF, 0x00000007, 0x0004003B, 0x00000326, 0x000005C0, 0x00000007, 0x0004003B,
++    0x00000021, 0x000005C1, 0x00000007, 0x0004003B, 0x00000326, 0x000005C4, 0x00000007, 0x0004003B,
++    0x00000326, 0x000005C6, 0x00000007, 0x0004003B, 0x00000021, 0x000005D2, 0x00000007, 0x0004003B,
++    0x00000021, 0x000005D3, 0x00000007, 0x000300F7, 0x000004A5, 0x00000000, 0x000300FB, 0x00000199,
++    0x000004A6, 0x000200F8, 0x000004A6, 0x0004003D, 0x0000002D, 0x000003F7, 0x000003F6, 0x00050041,
++    0x000003FC, 0x000003FD, 0x000003FB, 0x000001F6, 0x0004003D, 0x00000008, 0x000003FE, 0x000003FD,
++    0x000500C2, 0x00000008, 0x000003FF, 0x000003FE, 0x0000004D, 0x000500C7, 0x00000008, 0x00000400,
++    0x000003FF, 0x000000FC, 0x000500C7, 0x00000008, 0x00000404, 0x000003FE, 0x000000E2, 0x000500AB,
++    0x000000E3, 0x00000405, 0x00000404, 0x00000199, 0x000500C7, 0x00000008, 0x00000409, 0x000003FE,
++    0x000000E6, 0x000500AB, 0x000000E3, 0x0000040A, 0x00000409, 0x00000199, 0x00050051, 0x00000008,
++    0x0000040D, 0x000003F7, 0x00000000, 0x000500C4, 0x00000008, 0x0000040E, 0x0000040D, 0x00000057,
++    0x00050051, 0x00000008, 0x00000410, 0x000003F7, 0x00000001, 0x00050051, 0x00000008, 0x00000412,
++    0x000003F7, 0x00000002, 0x00060050, 0x0000002D, 0x00000413, 0x0000040E, 0x00000410, 0x00000412,
++    0x0007004F, 0x00000414, 0x00000416, 0x00000413, 0x00000413, 0x00000000, 0x00000001, 0x00050041,
++    0x00000417, 0x00000418, 0x000003FB, 0x00000050, 0x0004003D, 0x0000002D, 0x00000419, 0x00000418,
++    0x0007004F, 0x00000414, 0x0000041A, 0x00000419, 0x00000419, 0x00000000, 0x00000001, 0x000500AE,
++    0x0000041B, 0x0000041C, 0x00000416, 0x0000041A, 0x0004009A, 0x000000E3, 0x0000041D, 0x0000041C,
++    0x000300F7, 0x0000041F, 0x00000000, 0x000400FA, 0x0000041D, 0x0000041E, 0x0000041F, 0x000200F8,
++    0x0000041E, 0x000200F9, 0x000004A5, 0x000200F8, 0x0000041F, 0x0004007C, 0x00000421, 0x00000425,
++    0x00000413, 0x00050051, 0x00000006, 0x00000428, 0x00000425, 0x00000000, 0x00050084, 0x00000006,
++    0x00000429, 0x00000428, 0x00000068, 0x00050051, 0x00000006, 0x0000042B, 0x00000425, 0x00000002,
++    0x00060041, 0x000003FC, 0x0000042C, 0x000003FB, 0x00000050, 0x000000E2, 0x0004003D, 0x00000008,
++    0x0000042D, 0x0000042C, 0x0004007C, 0x00000006, 0x0000042E, 0x0000042D, 0x00050084, 0x00000006,
++    0x0000042F, 0x0000042B, 0x0000042E, 0x00050051, 0x00000006, 0x00000431, 0x00000425, 0x00000001,
++    0x00050080, 0x00000006, 0x00000432, 0x0000042F, 0x00000431, 0x00050041, 0x000003FC, 0x00000433,
++    0x000003FB, 0x000000A2, 0x0004003D, 0x00000008, 0x00000434, 0x00000433, 0x0004007C, 0x00000006,
++    0x00000435, 0x00000434, 0x00050084, 0x00000006, 0x00000436, 0x00000432, 0x00000435, 0x00050080,
++    0x00000006, 0x00000437, 0x00000429, 0x00000436, 0x0004007C, 0x00000008, 0x0000043A, 0x00000437,
++    0x00050041, 0x000003FC, 0x0000043B, 0x000003FB, 0x0000003B, 0x0004003D, 0x00000008, 0x0000043C,
++    0x0000043B, 0x00050080, 0x00000008, 0x0000043D, 0x0000043A, 0x0000043C, 0x000500C2, 0x00000008,
++    0x0000043E, 0x0000043D, 0x00000050, 0x000300F7, 0x00000441, 0x00000000, 0x000400FA, 0x00000405,
++    0x00000440, 0x00000463, 0x000200F8, 0x00000440, 0x000300F7, 0x00000446, 0x00000000, 0x000400FA,
++    0x0000040A, 0x00000445, 0x00000457, 0x000200F8, 0x00000445, 0x00050041, 0x000003FC, 0x00000451,
++    0x000003FB, 0x0000004D, 0x0004003D, 0x00000008, 0x00000452, 0x00000451, 0x00050041, 0x000003FC,
++    0x00000454, 0x000003FB, 0x00000065, 0x0004003D, 0x00000008, 0x00000455, 0x00000454, 0x000500C3,
++    0x00000006, 0x000004B6, 0x0000042B, 0x0000004D, 0x000500C3, 0x00000006, 0x000004B8, 0x00000431,
++    0x00000050, 0x000500C2, 0x00000008, 0x000004BB, 0x00000455, 0x00000050, 0x0004007C, 0x00000006,
++    0x000004BC, 0x000004BB, 0x00050084, 0x00000006, 0x000004BD, 0x000004B6, 0x000004BC, 0x00050080,
++    0x00000006, 0x000004BE, 0x000004B8, 0x000004BD, 0x000500C3, 0x00000006, 0x000004C0, 0x00000428,
++    0x0000003B, 0x000500C2, 0x00000008, 0x000004C3, 0x00000452, 0x0000003B, 0x0004007C, 0x00000006,
++    0x000004C4, 0x000004C3, 0x00050084, 0x00000006, 0x000004C5, 0x000004BE, 0x000004C4, 0x00050080,
++    0x00000006, 0x000004C6, 0x000004C0, 0x000004C5, 0x000500C4, 0x00000006, 0x000004C8, 0x000004C6,
++    0x00000099, 0x000500C7, 0x00000006, 0x000004C9, 0x000004C8, 0x0000009B, 0x000500C4, 0x00000006,
++    0x000004CA, 0x000004C9, 0x00000057, 0x000500C7, 0x00000006, 0x000004CC, 0x00000428, 0x00000048,
++    0x000500C7, 0x00000006, 0x000004CE, 0x00000431, 0x000000A2, 0x000500C4, 0x00000006, 0x000004CF,
++    0x000004CE, 0x0000004D, 0x00050080, 0x00000006, 0x000004D0, 0x000004CC, 0x000004CF, 0x000500C4,
++    0x00000006, 0x000004D1, 0x000004D0, 0x00000099, 0x000500C3, 0x00000006, 0x000004D2, 0x000004D1,
++    0x000000A2, 0x000500C3, 0x00000006, 0x000004D4, 0x00000431, 0x00000065, 0x00050080, 0x00000006,
++    0x000004D6, 0x000004D4, 0x000004B6, 0x000500C7, 0x00000006, 0x000004D7, 0x000004D6, 0x00000057,
++    0x000500C3, 0x00000006, 0x000004DA, 0x00000428, 0x00000065, 0x000500C4, 0x00000006, 0x000004DC,
++    0x000004D7, 0x00000057, 0x00050080, 0x00000006, 0x000004DD, 0x000004DA, 0x000004DC, 0x000500C7,
++    0x00000006, 0x000004DE, 0x000004DD, 0x00000065, 0x000500C4, 0x00000006, 0x000004DF, 0x000004DE,
++    0x00000057, 0x00050080, 0x00000006, 0x000004E0, 0x000004D7, 0x000004DF, 0x000500C7, 0x00000006,
++    0x000004E3, 0x000004D2, 0x00000055, 0x00050080, 0x00000006, 0x000004E4, 0x000004CA, 0x000004E3,
++    0x000500C4, 0x00000006, 0x000004E5, 0x000004E4, 0x00000057, 0x000500C7, 0x00000006, 0x000004E7,
++    0x000004D2, 0x0000005B, 0x00050080, 0x00000006, 0x000004E8, 0x000004E5, 0x000004E7, 0x000500C7,
++    0x00000006, 0x000004EA, 0x0000042B, 0x00000065, 0x000500C4, 0x00000006, 0x000004EB, 0x000004EA,
++    0x00000099, 0x00050080, 0x00000006, 0x000004EC, 0x000004E8, 0x000004EB, 0x000500C7, 0x00000006,
++    0x000004EE, 0x00000431, 0x00000057, 0x000500C4, 0x00000006, 0x000004EF, 0x000004EE, 0x00000050,
++    0x00050080, 0x00000006, 0x000004F0, 0x000004EC, 0x000004EF, 0x000500C7, 0x00000006, 0x000004F2,
++    0x000004E0, 0x00000057, 0x000500C4, 0x00000006, 0x000004F3, 0x000004F2, 0x00000065, 0x000500C3,
++    0x00000006, 0x000004F5, 0x000004F0, 0x000000A2, 0x000500C7, 0x00000006, 0x000004F6, 0x000004F5,
++    0x00000048, 0x00050080, 0x00000006, 0x000004F7, 0x000004F3, 0x000004F6, 0x000500C4, 0x00000006,
++    0x000004F8, 0x000004F7, 0x00000065, 0x000500C7, 0x00000006, 0x000004FA, 0x000004E0, 0x000000D3,
++    0x00050080, 0x00000006, 0x000004FB, 0x000004F8, 0x000004FA, 0x000500C4, 0x00000006, 0x000004FD,
++    0x000004FB, 0x0000004D, 0x000500C7, 0x00000006, 0x000004FF, 0x000004F0, 0x00000063, 0x00050080,
++    0x00000006, 0x00000500, 0x000004FD, 0x000004FF, 0x000500C4, 0x00000006, 0x00000501, 0x00000500,
++    0x00000065, 0x000500C7, 0x00000006, 0x00000503, 0x000004F0, 0x0000007D, 0x00050080, 0x00000006,
++    0x00000504, 0x00000501, 0x00000503, 0x000200F9, 0x00000446, 0x000200F8, 0x00000457, 0x00050041,
++    0x000003FC, 0x0000045F, 0x000003FB, 0x0000004D, 0x0004003D, 0x00000008, 0x00000460, 0x0000045F,
++    0x000500C3, 0x00000006, 0x0000050B, 0x00000428, 0x0000003B, 0x000500C3, 0x00000006, 0x0000050D,
++    0x00000431, 0x0000003B, 0x000500C2, 0x00000008, 0x0000050F, 0x00000460, 0x0000003B, 0x0004007C,
++    0x00000006, 0x00000510, 0x0000050F, 0x00050084, 0x00000006, 0x00000511, 0x0000050D, 0x00000510,
++    0x00050080, 0x00000006, 0x00000512, 0x0000050B, 0x00000511, 0x000500C4, 0x00000006, 0x00000513,
++    0x00000512, 0x00000044, 0x000500C7, 0x00000006, 0x00000515, 0x00000428, 0x00000048, 0x000500C7,
++    0x00000006, 0x00000517, 0x00000431, 0x0000004B, 0x000500C4, 0x00000006, 0x00000518, 0x00000517,
++    0x0000004D, 0x00050080, 0x00000006, 0x00000519, 0x00000515, 0x00000518, 0x000500C4, 0x00000006,
++    0x0000051A, 0x00000519, 0x00000050, 0x000500C7, 0x00000006, 0x0000051D, 0x0000051A, 0x00000055,
++    0x000500C4, 0x00000006, 0x0000051E, 0x0000051D, 0x00000057, 0x00050080, 0x00000006, 0x0000051F,
++    0x00000513, 0x0000051E, 0x000500C7, 0x00000006, 0x00000521, 0x0000051A, 0x0000005B, 0x00050080,
++    0x00000006, 0x00000522, 0x0000051F, 0x00000521, 0x000500C7, 0x00000006, 0x00000524, 0x00000431,
++    0x00000057, 0x000500C4, 0x00000006, 0x00000525, 0x00000524, 0x00000050, 0x00050080, 0x00000006,
++    0x00000526, 0x00000522, 0x00000525, 0x000500C7, 0x00000006, 0x00000528, 0x00000526, 0x00000063,
++    0x000500C4, 0x00000006, 0x00000529, 0x00000528, 0x00000065, 0x000500C7, 0x00000006, 0x0000052B,
++    0x00000431, 0x00000068, 0x000500C4, 0x00000006, 0x0000052C, 0x0000052B, 0x00000048, 0x00050080,
++    0x00000006, 0x0000052D, 0x00000529, 0x0000052C, 0x000500C7, 0x00000006, 0x0000052F, 0x00000526,
++    0x0000006D, 0x000500C4, 0x00000006, 0x00000530, 0x0000052F, 0x0000004D, 0x00050080, 0x00000006,
++    0x00000531, 0x0000052D, 0x00000530, 0x000500C7, 0x00000006, 0x00000533, 0x00000431, 0x00000072,
++    0x000500C3, 0x00000006, 0x00000534, 0x00000533, 0x0000004D, 0x000500C3, 0x00000006, 0x00000536,
++    0x00000428, 0x00000065, 0x00050080, 0x00000006, 0x00000537, 0x00000534, 0x00000536, 0x000500C7,
++    0x00000006, 0x00000538, 0x00000537, 0x00000065, 0x00050084, 0x00000006, 0x00000539, 0x00000538,
++    0x00000079, 0x00050080, 0x00000006, 0x0000053A, 0x00000531, 0x00000539, 0x000500C7, 0x00000006,
++    0x0000053C, 0x00000526, 0x0000007D, 0x00050080, 0x00000006, 0x0000053D, 0x0000053A, 0x0000053C,
++    0x000200F9, 0x00000446, 0x000200F8, 0x00000446, 0x000700F5, 0x00000006, 0x00000CDC, 0x00000504,
++    0x00000445, 0x0000053D, 0x00000457, 0x000200F9, 0x00000441, 0x000200F8, 0x00000463, 0x00050041,
++    0x000003FC, 0x00000466, 0x000003FB, 0x00000065, 0x0004003D, 0x00000008, 0x00000467, 0x00000466,
++    0x0004007C, 0x00000006, 0x00000468, 0x00000467, 0x00050084, 0x00000006, 0x00000469, 0x0000042B,
++    0x00000468, 0x00050080, 0x00000006, 0x0000046C, 0x00000469, 0x00000431, 0x00050041, 0x000003FC,
++    0x0000046D, 0x000003FB, 0x0000004D, 0x0004003D, 0x00000008, 0x0000046E, 0x0000046D, 0x0004007C,
++    0x00000006, 0x0000046F, 0x0000046E, 0x00050084, 0x00000006, 0x00000470, 0x0000046C, 0x0000046F,
++    0x000500C4, 0x00000006, 0x00000473, 0x00000428, 0x00000050, 0x00050080, 0x00000006, 0x00000474,
++    0x00000470, 0x00000473, 0x000200F9, 0x00000441, 0x000200F8, 0x00000441, 0x000700F5, 0x00000006,
++    0x00000CDD, 0x00000CDC, 0x00000446, 0x00000474, 0x00000463, 0x00050041, 0x000003FC, 0x00000476,
++    0x000003FB, 0x00000057, 0x0004003D, 0x00000008, 0x00000477, 0x00000476, 0x0004007C, 0x00000006,
++    0x00000478, 0x00000477, 0x00050080, 0x00000006, 0x0000047A, 0x00000478, 0x00000CDD, 0x0004007C,
++    0x00000008, 0x0000047B, 0x0000047A, 0x000500C2, 0x00000008, 0x0000047C, 0x0000047B, 0x00000050,
++    0x00060041, 0x00000484, 0x00000485, 0x00000481, 0x000001F6, 0x0000047C, 0x0004003D, 0x00000018,
++    0x00000486, 0x00000485, 0x000500AA, 0x000000E3, 0x00000541, 0x00000400, 0x000000E2, 0x000500AA,
++    0x000000E3, 0x00000543, 0x00000400, 0x000000E6, 0x000500A6, 0x000000E3, 0x00000544, 0x00000541,
++    0x00000543, 0x000300F7, 0x00000551, 0x00000000, 0x000400FA, 0x00000544, 0x00000545, 0x00000551,
++    0x000200F8, 0x00000545, 0x000500C7, 0x00000018, 0x00000548, 0x00000486, 0x00000DF2, 0x000500C4,
++    0x00000018, 0x0000054A, 0x00000548, 0x00000DF3, 0x000500C7, 0x00000018, 0x0000054D, 0x00000486,
++    0x00000DF4, 0x000500C2, 0x00000018, 0x0000054F, 0x0000054D, 0x00000DF3, 0x000500C5, 0x00000018,
++    0x00000550, 0x0000054A, 0x0000054F, 0x000200F9, 0x00000551, 0x000200F8, 0x00000551, 0x000700F5,
++    0x00000018, 0x00000CDE, 0x00000486, 0x00000441, 0x00000550, 0x00000545, 0x000500AA, 0x000000E3,
++    0x00000555, 0x00000400, 0x000000FC, 0x000500A6, 0x000000E3, 0x00000556, 0x00000543, 0x00000555,
++    0x000300F7, 0x0000055F, 0x00000000, 0x000400FA, 0x00000556, 0x00000557, 0x0000055F, 0x000200F8,
++    0x00000557, 0x000500C4, 0x00000018, 0x0000055A, 0x00000CDE, 0x00000DF5, 0x000500C2, 0x00000018,
++    0x0000055D, 0x00000CDE, 0x00000DF5, 0x000500C5, 0x00000018, 0x0000055E, 0x0000055A, 0x0000055D,
++    0x000200F9, 0x0000055F, 0x000200F8, 0x0000055F, 0x000700F5, 0x00000018, 0x00000CDF, 0x00000CDE,
++    0x00000551, 0x0000055E, 0x00000557, 0x000600A9, 0x00000008, 0x0000048D, 0x00000405, 0x000000E6,
++    0x000000E2, 0x00050080, 0x00000008, 0x0000048E, 0x0000047C, 0x0000048D, 0x00060041, 0x00000484,
++    0x00000490, 0x00000481, 0x000001F6, 0x0000048E, 0x0004003D, 0x00000018, 0x00000491, 0x00000490,
++    0x000300F7, 0x00000574, 0x00000000, 0x000400FA, 0x00000544, 0x00000568, 0x00000574, 0x000200F8,
++    0x00000568, 0x000500C7, 0x00000018, 0x0000056B, 0x00000491, 0x00000DF2, 0x000500C4, 0x00000018,
++    0x0000056D, 0x0000056B, 0x00000DF3, 0x000500C7, 0x00000018, 0x00000570, 0x00000491, 0x00000DF4,
++    0x000500C2, 0x00000018, 0x00000572, 0x00000570, 0x00000DF3, 0x000500C5, 0x00000018, 0x00000573,
++    0x0000056D, 0x00000572, 0x000200F9, 0x00000574, 0x000200F8, 0x00000574, 0x000700F5, 0x00000018,
++    0x00000CE0, 0x00000491, 0x0000055F, 0x00000573, 0x00000568, 0x000300F7, 0x00000582, 0x00000000,
++    0x000400FA, 0x00000556, 0x0000057A, 0x00000582, 0x000200F8, 0x0000057A, 0x000500C4, 0x00000018,
++    0x0000057D, 0x00000CE0, 0x00000DF5, 0x000500C2, 0x00000018, 0x00000580, 0x00000CE0, 0x00000DF5,
++    0x000500C5, 0x00000018, 0x00000581, 0x0000057D, 0x00000580, 0x000200F9, 0x00000582, 0x000200F8,
++    0x00000582, 0x000700F5, 0x00000018, 0x00000CE1, 0x00000CE0, 0x00000574, 0x00000581, 0x0000057A,
++    0x00050051, 0x00000008, 0x000005D8, 0x00000CDF, 0x00000000, 0x000500C7, 0x00000008, 0x000005D9,
++    0x000005D8, 0x00000176, 0x000500C2, 0x00000008, 0x000005DC, 0x000005D8, 0x00000072, 0x000500C7,
++    0x00000008, 0x000005DD, 0x000005DC, 0x00000176, 0x00050041, 0x00000009, 0x000005DF, 0x00000586,
++    0x000001F6, 0x0003003E, 0x000005DF, 0x000005D9, 0x00050041, 0x00000009, 0x000005E1, 0x00000586,
++    0x00000057, 0x0003003E, 0x000005E1, 0x000005DD, 0x000500AC, 0x000000E3, 0x000005E4, 0x000005D9,
++    0x000005DD, 0x000300F7, 0x00000615, 0x00000000, 0x000400FA, 0x000005E4, 0x000005E5, 0x000005FC,
++    0x000200F8, 0x000005E5, 0x000200F9, 0x000005E6, 0x000200F8, 0x000005E6, 0x000700F5, 0x00000008,
++    0x00000CE3, 0x000000E6, 0x000005E5, 0x000005FA, 0x000005EA, 0x000500B0, 0x000000E3, 0x000005E9,
++    0x00000CE3, 0x00000173, 0x000400F6, 0x000005FB, 0x000005EA, 0x00000000, 0x000400FA, 0x000005E9,
++    0x000005EA, 0x000005FB, 0x000200F8, 0x000005EA, 0x00050082, 0x00000008, 0x000005ED, 0x00000173,
++    0x00000CE3, 0x00050084, 0x00000008, 0x000005EF, 0x000005ED, 0x000005D9, 0x00050082, 0x00000008,
++    0x000005F1, 0x00000CE3, 0x000000E2, 0x00050084, 0x00000008, 0x000005F3, 0x000005F1, 0x000005DD,
++    0x00050080, 0x00000008, 0x000005F4, 0x000005EF, 0x000005F3, 0x00050080, 0x00000008, 0x000005F5,
++    0x000005F4, 0x000000FC, 0x00050086, 0x00000008, 0x000005F6, 0x000005F5, 0x00000213, 0x00050041,
++    0x00000009, 0x000005F7, 0x00000586, 0x00000CE3, 0x0003003E, 0x000005F7, 0x000005F6, 0x00050080,
++    0x00000008, 0x000005FA, 0x00000CE3, 0x00000057, 0x000200F9, 0x000005E6, 0x000200F8, 0x000005FB,
++    0x000200F9, 0x00000615, 0x000200F8, 0x000005FC, 0x000200F9, 0x000005FD, 0x000200F8, 0x000005FD,
++    0x000700F5, 0x00000008, 0x00000CE2, 0x000000E6, 0x000005FC, 0x00000611, 0x00000601, 0x000500B0,
++    0x000000E3, 0x00000600, 0x00000CE2, 0x00000220, 0x000400F6, 0x00000612, 0x00000601, 0x00000000,
++    0x000400FA, 0x00000600, 0x00000601, 0x00000612, 0x000200F8, 0x00000601, 0x00050082, 0x00000008,
++    0x00000604, 0x00000220, 0x00000CE2, 0x00050084, 0x00000008, 0x00000606, 0x00000604, 0x000005D9,
++    0x00050082, 0x00000008, 0x00000608, 0x00000CE2, 0x000000E2, 0x00050084, 0x00000008, 0x0000060A,
++    0x00000608, 0x000005DD, 0x00050080, 0x00000008, 0x0000060B, 0x00000606, 0x0000060A, 0x00050080,
++    0x00000008, 0x0000060C, 0x0000060B, 0x000000E6, 0x00050086, 0x00000008, 0x0000060D, 0x0000060C,
++    0x000001B3, 0x00050041, 0x00000009, 0x0000060E, 0x00000586, 0x00000CE2, 0x0003003E, 0x0000060E,
++    0x0000060D, 0x00050080, 0x00000008, 0x00000611, 0x00000CE2, 0x00000057, 0x000200F9, 0x000005FD,
++    0x000200F8, 0x00000612, 0x00050041, 0x00000009, 0x00000613, 0x00000586, 0x000000A2, 0x0003003E,
++    0x00000613, 0x00000199, 0x00050041, 0x00000009, 0x00000614, 0x00000586, 0x00000048, 0x0003003E,
++    0x00000614, 0x00000176, 0x000200F9, 0x00000615, 0x000200F8, 0x00000615, 0x000500C2, 0x00000008,
++    0x00000618, 0x000005D8, 0x00000068, 0x00050051, 0x00000008, 0x0000061A, 0x00000CDF, 0x00000001,
++    0x000500C4, 0x00000008, 0x0000061B, 0x0000061A, 0x00000068, 0x000500C5, 0x00000008, 0x0000061C,
++    0x00000618, 0x0000061B, 0x000500C2, 0x00000008, 0x0000061F, 0x0000061A, 0x00000068, 0x000200F9,
++    0x00000620, 0x000200F8, 0x00000620, 0x000700F5, 0x00000008, 0x00000CE9, 0x00000199, 0x00000615,
++    0x00000652, 0x00000653, 0x000700F5, 0x00000008, 0x00000CE5, 0x00000176, 0x00000615, 0x0000064D,
++    0x00000653, 0x000700F5, 0x00000008, 0x00000CE4, 0x00000199, 0x00000615, 0x00000655, 0x00000653,
++    0x000500B0, 0x000000E3, 0x00000623, 0x00000CE4, 0x000001A7, 0x000400F6, 0x00000656, 0x00000653,
++    0x00000000, 0x000400FA, 0x00000623, 0x00000624, 0x00000656, 0x000200F8, 0x00000624, 0x00050084,
++    0x00000008, 0x00000626, 0x000000FC, 0x00000CE4, 0x00050080, 0x00000008, 0x00000628, 0x00000626,
++    0x000000FC, 0x000500B2, 0x000000E3, 0x00000629, 0x00000628, 0x0000011D, 0x000300F7, 0x00000643,
++    0x00000000, 0x000400FA, 0x00000629, 0x0000062A, 0x0000062F, 0x000200F8, 0x0000062A, 0x000500C2,
++    0x00000008, 0x0000062D, 0x0000061C, 0x00000626, 0x000500C7, 0x00000008, 0x0000062E, 0x0000062D,
++    0x00000213, 0x000200F9, 0x00000643, 0x000200F8, 0x0000062F, 0x000500AE, 0x000000E3, 0x00000631,
++    0x00000626, 0x0000011D, 0x000300F7, 0x00000642, 0x00000000, 0x000400FA, 0x00000631, 0x00000632,
++    0x00000638, 0x000200F8, 0x00000632, 0x00050082, 0x00000008, 0x00000635, 0x00000626, 0x0000011D,
++    0x000500C2, 0x00000008, 0x00000636, 0x0000061F, 0x00000635, 0x000500C7, 0x00000008, 0x00000637,
++    0x00000636, 0x00000213, 0x000200F9, 0x00000642, 0x000200F8, 0x00000638, 0x000500C2, 0x00000008,
++    0x0000063B, 0x0000061C, 0x00000626, 0x00050082, 0x00000008, 0x0000063E, 0x0000011D, 0x00000626,
++    0x000500C4, 0x00000008, 0x0000063F, 0x0000061F, 0x0000063E, 0x000500C5, 0x00000008, 0x00000640,
++    0x0000063B, 0x0000063F, 0x000500C7, 0x00000008, 0x00000641, 0x00000640, 0x00000213, 0x000200F9,
++    0x00000642, 0x000200F8, 0x00000642, 0x000700F5, 0x00000008, 0x00000D9F, 0x00000637, 0x00000632,
++    0x00000641, 0x00000638, 0x000200F9, 0x00000643, 0x000200F8, 0x00000643, 0x000700F5, 0x00000008,
++    0x00000D9E, 0x0000062E, 0x0000062A, 0x00000D9F, 0x00000642, 0x00050041, 0x00000009, 0x00000646,
++    0x00000586, 0x00000D9E, 0x0004003D, 0x00000008, 0x00000647, 0x00000646, 0x00050041, 0x00000009,
++    0x00000648, 0x00000590, 0x00000CE4, 0x0003003E, 0x00000648, 0x00000647, 0x0004003D, 0x00000008,
++    0x0000064C, 0x00000648, 0x0007000C, 0x00000008, 0x0000064D, 0x00000001, 0x00000026, 0x00000CE5,
++    0x0000064C, 0x0004003D, 0x00000008, 0x00000651, 0x00000648, 0x0007000C, 0x00000008, 0x00000652,
++    0x00000001, 0x00000029, 0x00000CE9, 0x00000651, 0x000200F9, 0x00000653, 0x000200F8, 0x00000653,
++    0x00050080, 0x00000008, 0x00000655, 0x00000CE4, 0x00000057, 0x000200F9, 0x00000620, 0x000200F8,
++    0x00000656, 0x000200F9, 0x0000077D, 0x000200F8, 0x0000077D, 0x000700F5, 0x00000006, 0x00000D9A,
++    0x0000019B, 0x00000656, 0x00000DF8, 0x00000781, 0x000700F5, 0x00000008, 0x00000CE7, 0x00000199,
++    0x00000656, 0x00000DF9, 0x00000781, 0x000700F5, 0x00000008, 0x00000CE6, 0x00000199, 0x00000656,
++    0x00000793, 0x00000781, 0x000500B0, 0x000000E3, 0x00000780, 0x00000CE6, 0x000001A3, 0x000400F6,
++    0x00000794, 0x00000781, 0x00000000, 0x000400FA, 0x00000780, 0x00000781, 0x00000794, 0x000200F8,
++    0x00000781, 0x0003003E, 0x0000077A, 0x000001D3, 0x00050041, 0x00000009, 0x00000783, 0x0000077A,
++    0x00000CE6, 0x0004003D, 0x00000008, 0x00000784, 0x00000783, 0x0004007C, 0x00000006, 0x00000785,
++    0x00000784, 0x0004007C, 0x00000006, 0x00000787, 0x00000CE5, 0x00050082, 0x00000006, 0x00000788,
++    0x00000785, 0x00000787, 0x0006000C, 0x00000006, 0x00000789, 0x00000001, 0x00000005, 0x00000788,
++    0x000500B1, 0x000000E3, 0x0000078C, 0x00000789, 0x00000D9A, 0x000600A9, 0x00000006, 0x00000DF8,
++    0x0000078C, 0x00000789, 0x00000D9A, 0x000600A9, 0x00000008, 0x00000DF9, 0x0000078C, 0x00000CE6,
++    0x00000CE7, 0x00050080, 0x00000008, 0x00000793, 0x00000CE6, 0x00000057, 0x000200F9, 0x0000077D,
++    0x000200F8, 0x00000794, 0x000200F9, 0x0000079D, 0x000200F8, 0x0000079D, 0x000700F5, 0x00000006,
++    0x00000D98, 0x0000019B, 0x00000794, 0x00000DFA, 0x000007A1, 0x000700F5, 0x00000008, 0x00000CEB,
++    0x00000199, 0x00000794, 0x00000DFB, 0x000007A1, 0x000700F5, 0x00000008, 0x00000CEA, 0x00000199,
++    0x00000794, 0x000007B3, 0x000007A1, 0x000500B0, 0x000000E3, 0x000007A0, 0x00000CEA, 0x000001A3,
++    0x000400F6, 0x000007B4, 0x000007A1, 0x00000000, 0x000400FA, 0x000007A0, 0x000007A1, 0x000007B4,
++    0x000200F8, 0x000007A1, 0x0003003E, 0x0000079A, 0x000001D3, 0x00050041, 0x00000009, 0x000007A3,
++    0x0000079A, 0x00000CEA, 0x0004003D, 0x00000008, 0x000007A4, 0x000007A3, 0x0004007C, 0x00000006,
++    0x000007A5, 0x000007A4, 0x0004007C, 0x00000006, 0x000007A7, 0x00000CE9, 0x00050082, 0x00000006,
++    0x000007A8, 0x000007A5, 0x000007A7, 0x0006000C, 0x00000006, 0x000007A9, 0x00000001, 0x00000005,
++    0x000007A8, 0x000500B1, 0x000000E3, 0x000007AC, 0x000007A9, 0x00000D98, 0x000600A9, 0x00000006,
++    0x00000DFA, 0x000007AC, 0x000007A9, 0x00000D98, 0x000600A9, 0x00000008, 0x00000DFB, 0x000007AC,
++    0x00000CEA, 0x00000CEB, 0x00050080, 0x00000008, 0x000007B3, 0x00000CEA, 0x00000057, 0x000200F9,
++    0x0000079D, 0x000200F8, 0x000007B4, 0x0003003E, 0x00000596, 0x000001D3, 0x00050041, 0x00000009,
++    0x0000065C, 0x00000596, 0x00000CE7, 0x0004003D, 0x00000008, 0x0000065D, 0x0000065C, 0x0003003E,
++    0x00000598, 0x000001D3, 0x00050041, 0x00000009, 0x0000065F, 0x00000598, 0x00000CEB, 0x0004003D,
++    0x00000008, 0x00000660, 0x0000065F, 0x00050051, 0x00000008, 0x00000662, 0x00000CDF, 0x00000002,
++    0x000500C7, 0x00000008, 0x00000663, 0x00000662, 0x00000294, 0x000500C2, 0x00000008, 0x000007BC,
++    0x00000663, 0x00000044, 0x000500C7, 0x00000008, 0x000007BD, 0x000007BC, 0x00000110, 0x000500C2,
++    0x00000008, 0x000007BF, 0x00000663, 0x0000003B, 0x000500C7, 0x00000008, 0x000007C0, 0x000007BF,
++    0x00000181, 0x000500C7, 0x00000008, 0x000007C2, 0x00000663, 0x00000110, 0x000500C4, 0x00000008,
++    0x000007C4, 0x000007BD, 0x00000065, 0x000500C2, 0x00000008, 0x000007C6, 0x000007BD, 0x0000004D,
++    0x000500C5, 0x00000008, 0x000007C7, 0x000007C4, 0x000007C6, 0x000500C4, 0x00000008, 0x000007C9,
++    0x000007C0, 0x0000004D, 0x000500C2, 0x00000008, 0x000007CB, 0x000007C0, 0x00000050, 0x000500C5,
++    0x00000008, 0x000007CC, 0x000007C9, 0x000007CB, 0x000500C4, 0x00000008, 0x000007CE, 0x000007C2,
++    0x00000065, 0x000500C2, 0x00000008, 0x000007D0, 0x000007C2, 0x0000004D, 0x000500C5, 0x00000008,
++    0x000007D1, 0x000007CE, 0x000007D0, 0x000500C2, 0x00000008, 0x00000667, 0x00000662, 0x00000068,
++    0x000500C2, 0x00000008, 0x000007D9, 0x00000667, 0x00000044, 0x000500C7, 0x00000008, 0x000007DA,
++    0x000007D9, 0x00000110, 0x000500C2, 0x00000008, 0x000007DC, 0x00000667, 0x0000003B, 0x000500C7,
++    0x00000008, 0x000007DD, 0x000007DC, 0x00000181, 0x000500C7, 0x00000008, 0x000007DF, 0x00000667,
++    0x00000110, 0x000500C4, 0x00000008, 0x000007E1, 0x000007DA, 0x00000065, 0x000500C2, 0x00000008,
++    0x000007E3, 0x000007DA, 0x0000004D, 0x000500C5, 0x00000008, 0x000007E4, 0x000007E1, 0x000007E3,
++    0x000500C4, 0x00000008, 0x000007E6, 0x000007DD, 0x0000004D, 0x000500C2, 0x00000008, 0x000007E8,
++    0x000007DD, 0x00000050, 0x000500C5, 0x00000008, 0x000007E9, 0x000007E6, 0x000007E8, 0x000500C4,
++    0x00000008, 0x000007EB, 0x000007DF, 0x00000065, 0x000500C2, 0x00000008, 0x000007ED, 0x000007DF,
++    0x0000004D, 0x000500C5, 0x00000008, 0x000007EE, 0x000007EB, 0x000007ED, 0x000200F9, 0x000007F7,
++    0x000200F8, 0x000007F7, 0x000700F5, 0x00000006, 0x00000D96, 0x0000019B, 0x000007B4, 0x00000DFC,
++    0x000007FB, 0x000700F5, 0x00000008, 0x00000CED, 0x00000199, 0x000007B4, 0x00000DFD, 0x000007FB,
++    0x000700F5, 0x00000008, 0x00000CEC, 0x00000199, 0x000007B4, 0x0000080D, 0x000007FB, 0x000500B0,
++    0x000000E3, 0x000007FA, 0x00000CEC, 0x000001A3, 0x000400F6, 0x0000080E, 0x000007FB, 0x00000000,
++    0x000400FA, 0x000007FA, 0x000007FB, 0x0000080E, 0x000200F8, 0x000007FB, 0x0003003E, 0x000007F4,
++    0x000001D3, 0x00050041, 0x00000009, 0x000007FD, 0x000007F4, 0x00000CEC, 0x0004003D, 0x00000008,
++    0x000007FE, 0x000007FD, 0x0004007C, 0x00000006, 0x000007FF, 0x000007FE, 0x0004007C, 0x00000006,
++    0x00000801, 0x000007C7, 0x00050082, 0x00000006, 0x00000802, 0x000007FF, 0x00000801, 0x0006000C,
++    0x00000006, 0x00000803, 0x00000001, 0x00000005, 0x00000802, 0x000500B1, 0x000000E3, 0x00000806,
++    0x00000803, 0x00000D96, 0x000600A9, 0x00000006, 0x00000DFC, 0x00000806, 0x00000803, 0x00000D96,
++    0x000600A9, 0x00000008, 0x00000DFD, 0x00000806, 0x00000CEC, 0x00000CED, 0x00050080, 0x00000008,
++    0x0000080D, 0x00000CEC, 0x00000057, 0x000200F9, 0x000007F7, 0x000200F8, 0x0000080E, 0x000200F9,
++    0x00000817, 0x000200F8, 0x00000817, 0x000700F5, 0x00000006, 0x00000D94, 0x0000019B, 0x0000080E,
++    0x00000DFE, 0x0000081B, 0x000700F5, 0x00000008, 0x00000CEF, 0x00000199, 0x0000080E, 0x00000DFF,
++    0x0000081B, 0x000700F5, 0x00000008, 0x00000CEE, 0x00000199, 0x0000080E, 0x0000082D, 0x0000081B,
++    0x000500B0, 0x000000E3, 0x0000081A, 0x00000CEE, 0x000001A3, 0x000400F6, 0x0000082E, 0x0000081B,
++    0x00000000, 0x000400FA, 0x0000081A, 0x0000081B, 0x0000082E, 0x000200F8, 0x0000081B, 0x0003003E,
++    0x00000814, 0x000001D3, 0x00050041, 0x00000009, 0x0000081D, 0x00000814, 0x00000CEE, 0x0004003D,
++    0x00000008, 0x0000081E, 0x0000081D, 0x0004007C, 0x00000006, 0x0000081F, 0x0000081E, 0x0004007C,
++    0x00000006, 0x00000821, 0x000007CC, 0x00050082, 0x00000006, 0x00000822, 0x0000081F, 0x00000821,
++    0x0006000C, 0x00000006, 0x00000823, 0x00000001, 0x00000005, 0x00000822, 0x000500B1, 0x000000E3,
++    0x00000826, 0x00000823, 0x00000D94, 0x000600A9, 0x00000006, 0x00000DFE, 0x00000826, 0x00000823,
++    0x00000D94, 0x000600A9, 0x00000008, 0x00000DFF, 0x00000826, 0x00000CEE, 0x00000CEF, 0x00050080,
++    0x00000008, 0x0000082D, 0x00000CEE, 0x00000057, 0x000200F9, 0x00000817, 0x000200F8, 0x0000082E,
++    0x000200F9, 0x00000837, 0x000200F8, 0x00000837, 0x000700F5, 0x00000006, 0x00000D92, 0x0000019B,
++    0x0000082E, 0x00000E00, 0x0000083B, 0x000700F5, 0x00000008, 0x00000CF1, 0x00000199, 0x0000082E,
++    0x00000E01, 0x0000083B, 0x000700F5, 0x00000008, 0x00000CF0, 0x00000199, 0x0000082E, 0x0000084D,
++    0x0000083B, 0x000500B0, 0x000000E3, 0x0000083A, 0x00000CF0, 0x000001A3, 0x000400F6, 0x0000084E,
++    0x0000083B, 0x00000000, 0x000400FA, 0x0000083A, 0x0000083B, 0x0000084E, 0x000200F8, 0x0000083B,
++    0x0003003E, 0x00000834, 0x000001D3, 0x00050041, 0x00000009, 0x0000083D, 0x00000834, 0x00000CF0,
++    0x0004003D, 0x00000008, 0x0000083E, 0x0000083D, 0x0004007C, 0x00000006, 0x0000083F, 0x0000083E,
++    0x0004007C, 0x00000006, 0x00000841, 0x000007D1, 0x00050082, 0x00000006, 0x00000842, 0x0000083F,
++    0x00000841, 0x0006000C, 0x00000006, 0x00000843, 0x00000001, 0x00000005, 0x00000842, 0x000500B1,
++    0x000000E3, 0x00000846, 0x00000843, 0x00000D92, 0x000600A9, 0x00000006, 0x00000E00, 0x00000846,
++    0x00000843, 0x00000D92, 0x000600A9, 0x00000008, 0x00000E01, 0x00000846, 0x00000CF0, 0x00000CF1,
++    0x00050080, 0x00000008, 0x0000084D, 0x00000CF0, 0x00000057, 0x000200F9, 0x00000837, 0x000200F8,
++    0x0000084E, 0x00060050, 0x0000002D, 0x00000672, 0x00000CED, 0x00000CEF, 0x00000CF1, 0x000200F9,
++    0x00000857, 0x000200F8, 0x00000857, 0x000700F5, 0x00000006, 0x00000D90, 0x0000019B, 0x0000084E,
++    0x00000E02, 0x0000085B, 0x000700F5, 0x00000008, 0x00000CF3, 0x00000199, 0x0000084E, 0x00000E03,
++    0x0000085B, 0x000700F5, 0x00000008, 0x00000CF2, 0x00000199, 0x0000084E, 0x0000086D, 0x0000085B,
++    0x000500B0, 0x000000E3, 0x0000085A, 0x00000CF2, 0x000001A3, 0x000400F6, 0x0000086E, 0x0000085B,
++    0x00000000, 0x000400FA, 0x0000085A, 0x0000085B, 0x0000086E, 0x000200F8, 0x0000085B, 0x0003003E,
++    0x00000854, 0x000001D3, 0x00050041, 0x00000009, 0x0000085D, 0x00000854, 0x00000CF2, 0x0004003D,
++    0x00000008, 0x0000085E, 0x0000085D, 0x0004007C, 0x00000006, 0x0000085F, 0x0000085E, 0x0004007C,
++    0x00000006, 0x00000861, 0x000007E4, 0x00050082, 0x00000006, 0x00000862, 0x0000085F, 0x00000861,
++    0x0006000C, 0x00000006, 0x00000863, 0x00000001, 0x00000005, 0x00000862, 0x000500B1, 0x000000E3,
++    0x00000866, 0x00000863, 0x00000D90, 0x000600A9, 0x00000006, 0x00000E02, 0x00000866, 0x00000863,
++    0x00000D90, 0x000600A9, 0x00000008, 0x00000E03, 0x00000866, 0x00000CF2, 0x00000CF3, 0x00050080,
++    0x00000008, 0x0000086D, 0x00000CF2, 0x00000057, 0x000200F9, 0x00000857, 0x000200F8, 0x0000086E,
++    0x000200F9, 0x00000877, 0x000200F8, 0x00000877, 0x000700F5, 0x00000006, 0x00000D8E, 0x0000019B,
++    0x0000086E, 0x00000E04, 0x0000087B, 0x000700F5, 0x00000008, 0x00000CF5, 0x00000199, 0x0000086E,
++    0x00000E05, 0x0000087B, 0x000700F5, 0x00000008, 0x00000CF4, 0x00000199, 0x0000086E, 0x0000088D,
++    0x0000087B, 0x000500B0, 0x000000E3, 0x0000087A, 0x00000CF4, 0x000001A3, 0x000400F6, 0x0000088E,
++    0x0000087B, 0x00000000, 0x000400FA, 0x0000087A, 0x0000087B, 0x0000088E, 0x000200F8, 0x0000087B,
++    0x0003003E, 0x00000874, 0x000001D3, 0x00050041, 0x00000009, 0x0000087D, 0x00000874, 0x00000CF4,
++    0x0004003D, 0x00000008, 0x0000087E, 0x0000087D, 0x0004007C, 0x00000006, 0x0000087F, 0x0000087E,
++    0x0004007C, 0x00000006, 0x00000881, 0x000007E9, 0x00050082, 0x00000006, 0x00000882, 0x0000087F,
++    0x00000881, 0x0006000C, 0x00000006, 0x00000883, 0x00000001, 0x00000005, 0x00000882, 0x000500B1,
++    0x000000E3, 0x00000886, 0x00000883, 0x00000D8E, 0x000600A9, 0x00000006, 0x00000E04, 0x00000886,
++    0x00000883, 0x00000D8E, 0x000600A9, 0x00000008, 0x00000E05, 0x00000886, 0x00000CF4, 0x00000CF5,
++    0x00050080, 0x00000008, 0x0000088D, 0x00000CF4, 0x00000057, 0x000200F9, 0x00000877, 0x000200F8,
++    0x0000088E, 0x000200F9, 0x00000897, 0x000200F8, 0x00000897, 0x000700F5, 0x00000006, 0x00000D8C,
++    0x0000019B, 0x0000088E, 0x00000E06, 0x0000089B, 0x000700F5, 0x00000008, 0x00000CF7, 0x00000199,
++    0x0000088E, 0x00000E07, 0x0000089B, 0x000700F5, 0x00000008, 0x00000CF6, 0x00000199, 0x0000088E,
++    0x000008AD, 0x0000089B, 0x000500B0, 0x000000E3, 0x0000089A, 0x00000CF6, 0x000001A3, 0x000400F6,
++    0x000008AE, 0x0000089B, 0x00000000, 0x000400FA, 0x0000089A, 0x0000089B, 0x000008AE, 0x000200F8,
++    0x0000089B, 0x0003003E, 0x00000894, 0x000001D3, 0x00050041, 0x00000009, 0x0000089D, 0x00000894,
++    0x00000CF6, 0x0004003D, 0x00000008, 0x0000089E, 0x0000089D, 0x0004007C, 0x00000006, 0x0000089F,
++    0x0000089E, 0x0004007C, 0x00000006, 0x000008A1, 0x000007EE, 0x00050082, 0x00000006, 0x000008A2,
++    0x0000089F, 0x000008A1, 0x0006000C, 0x00000006, 0x000008A3, 0x00000001, 0x00000005, 0x000008A2,
++    0x000500B1, 0x000000E3, 0x000008A6, 0x000008A3, 0x00000D8C, 0x000600A9, 0x00000006, 0x00000E06,
++    0x000008A6, 0x000008A3, 0x00000D8C, 0x000600A9, 0x00000008, 0x00000E07, 0x000008A6, 0x00000CF6,
++    0x00000CF7, 0x00050080, 0x00000008, 0x000008AD, 0x00000CF6, 0x00000057, 0x000200F9, 0x00000897,
++    0x000200F8, 0x000008AE, 0x00060050, 0x0000002D, 0x0000067C, 0x00000CF3, 0x00000CF5, 0x00000CF7,
++    0x0003003E, 0x000005A6, 0x000001D3, 0x00050041, 0x00000009, 0x0000067F, 0x000005A6, 0x00000CED,
++    0x0004003D, 0x00000008, 0x00000680, 0x0000067F, 0x0003003E, 0x000005A7, 0x000001D3, 0x00050041,
++    0x00000009, 0x00000683, 0x000005A7, 0x00000CEF, 0x0004003D, 0x00000008, 0x00000684, 0x00000683,
++    0x00050080, 0x00000008, 0x00000685, 0x00000680, 0x00000684, 0x0003003E, 0x000005A8, 0x000001D3,
++    0x00050041, 0x00000009, 0x00000688, 0x000005A8, 0x00000CF1, 0x0004003D, 0x00000008, 0x00000689,
++    0x00000688, 0x00050080, 0x00000008, 0x0000068A, 0x00000685, 0x00000689, 0x0003003E, 0x000005AA,
++    0x000001D3, 0x00050041, 0x00000009, 0x0000068D, 0x000005AA, 0x00000CF3, 0x0004003D, 0x00000008,
++    0x0000068E, 0x0000068D, 0x0003003E, 0x000005AB, 0x000001D3, 0x00050041, 0x00000009, 0x00000691,
++    0x000005AB, 0x00000CF5, 0x0004003D, 0x00000008, 0x00000692, 0x00000691, 0x00050080, 0x00000008,
++    0x00000693, 0x0000068E, 0x00000692, 0x0003003E, 0x000005AC, 0x000001D3, 0x00050041, 0x00000009,
++    0x00000696, 0x000005AC, 0x00000CF7, 0x0004003D, 0x00000008, 0x00000697, 0x00000696, 0x00050080,
++    0x00000008, 0x00000698, 0x00000693, 0x00000697, 0x000500AC, 0x000000E3, 0x0000069B, 0x0000068A,
++    0x00000698, 0x00060050, 0x000002E7, 0x0000069F, 0x0000069B, 0x0000069B, 0x0000069B, 0x000600A9,
++    0x0000002D, 0x000006A0, 0x0000069F, 0x0000067C, 0x00000672, 0x000600A9, 0x0000002D, 0x000006A5,
++    0x0000069F, 0x00000672, 0x0000067C, 0x00050051, 0x00000008, 0x000006A7, 0x000006A0, 0x00000000,
++    0x00050051, 0x00000008, 0x000006A9, 0x000006A5, 0x00000000, 0x00050051, 0x00000008, 0x000006AB,
++    0x000006A0, 0x00000001, 0x00050051, 0x00000008, 0x000006AD, 0x000006A5, 0x00000001, 0x00050051,
++    0x00000008, 0x000006AF, 0x000006A0, 0x00000002, 0x00050051, 0x00000008, 0x000006B1, 0x000006A5,
++    0x00000002, 0x000B0050, 0x000001F3, 0x000006B4, 0x000006A7, 0x000006A9, 0x000006AB, 0x000006AD,
++    0x000006AF, 0x000006B1, 0x00000CE7, 0x00000CEB, 0x0003003E, 0x000005B1, 0x000006B4, 0x000200F9,
++    0x000006B5, 0x000200F8, 0x000006B5, 0x000700F5, 0x00000008, 0x00000CFF, 0x000002F1, 0x000008AE,
++    0x00000D83, 0x00000704, 0x000700F5, 0x00000008, 0x00000CFD, 0x00000199, 0x000008AE, 0x00000D81,
++    0x00000704, 0x000700F5, 0x00000008, 0x00000CF8, 0x00000199, 0x000008AE, 0x00000706, 0x00000704,
++    0x000700F5, 0x00000008, 0x00000D87, 0x00000304, 0x000008AE, 0x00000D85, 0x00000704, 0x000700F5,
++    0x00000008, 0x00000D80, 0x00000199, 0x000008AE, 0x00000D7E, 0x00000704, 0x000700F5, 0x00000008,
++    0x00000D7D, 0x00000199, 0x000008AE, 0x00000D7B, 0x00000704, 0x000500B0, 0x000000E3, 0x000006B8,
++    0x00000CF8, 0x000000E6, 0x000400F6, 0x00000707, 0x00000704, 0x00000000, 0x000400FA, 0x000006B8,
++    0x000006B9, 0x00000707, 0x000200F8, 0x000006B9, 0x000500AA, 0x000000E3, 0x000006BB, 0x00000CF8,
++    0x00000199, 0x000600A9, 0x00000008, 0x000006BC, 0x000006BB, 0x000001B3, 0x000000FC, 0x000200F9,
++    0x000006BD, 0x000200F8, 0x000006BD, 0x000700F5, 0x00000008, 0x00000D77, 0x00000199, 0x000006B9,
++    0x000006CF, 0x000006C2, 0x000700F5, 0x00000008, 0x00000D76, 0x00000199, 0x000006B9, 0x000006D2,
++    0x000006C2, 0x000500B0, 0x000000E3, 0x000006C1, 0x00000D76, 0x000006BC, 0x000400F6, 0x000006D3,
++    0x000006C2, 0x00000000, 0x000400FA, 0x000006C1, 0x000006C2, 0x000006D3, 0x000200F8, 0x000006C2,
++    0x00050084, 0x00000008, 0x000006C4, 0x000001B3, 0x00000CF8, 0x00050080, 0x00000008, 0x000006C6,
++    0x000006C4, 0x00000D76, 0x00050041, 0x00000009, 0x000006C7, 0x000005B1, 0x000006C6, 0x0004003D,
++    0x00000008, 0x000006C8, 0x000006C7, 0x000500C2, 0x00000008, 0x000006C9, 0x000006C8, 0x00000050,
++    0x0003003E, 0x000005B7, 0x00000324, 0x00050041, 0x00000009, 0x000006CB, 0x000005B7, 0x00000D76,
++    0x0004003D, 0x00000008, 0x000006CC, 0x000006CB, 0x00050084, 0x00000008, 0x000006CD, 0x000006C9,
++    0x000006CC, 0x00050080, 0x00000008, 0x000006CF, 0x00000D77, 0x000006CD, 0x00050080, 0x00000008,
++    0x000006D2, 0x00000D76, 0x00000057, 0x000200F9, 0x000006BD, 0x000200F8, 0x000006D3, 0x000500C2,
++    0x00000008, 0x000008B4, 0x00000D77, 0x0000004D, 0x0003003E, 0x000008B0, 0x0000016A, 0x00050041,
++    0x00000009, 0x000008B5, 0x000008B0, 0x000008B4, 0x0004003D, 0x00000008, 0x000008B6, 0x000008B5,
++    0x000500C7, 0x00000008, 0x000008B8, 0x00000D77, 0x000000FC, 0x00050084, 0x00000008, 0x000008B9,
++    0x000008B8, 0x00000173, 0x000500C2, 0x00000008, 0x000008BA, 0x000008B6, 0x000008B9, 0x000500C7,
++    0x00000008, 0x000008BB, 0x000008BA, 0x00000176, 0x000200F9, 0x000006D6, 0x000200F8, 0x000006D6,
++    0x000700F5, 0x00000008, 0x00000D85, 0x00000D87, 0x000006D3, 0x000006FF, 0x00000700, 0x000700F5,
++    0x00000008, 0x00000D83, 0x00000CFF, 0x000006D3, 0x00000C96, 0x00000700, 0x000700F5, 0x00000008,
++    0x00000D81, 0x00000CFD, 0x000006D3, 0x00000C97, 0x00000700, 0x000700F5, 0x00000008, 0x00000D7E,
++    0x00000D80, 0x000006D3, 0x00000C98, 0x00000700, 0x000700F5, 0x00000008, 0x00000D7B, 0x00000D7D,
++    0x000006D3, 0x00000C99, 0x00000700, 0x000700F5, 0x00000008, 0x00000D78, 0x00000199, 0x000006D3,
++    0x00000702, 0x00000700, 0x000500B0, 0x000000E3, 0x000006DA, 0x00000D78, 0x000006BC, 0x000400F6,
++    0x00000703, 0x00000700, 0x00000000, 0x000400FA, 0x000006DA, 0x000006DB, 0x00000703, 0x000200F8,
++    0x000006DB, 0x00050084, 0x00000008, 0x000006DD, 0x000001B3, 0x00000CF8, 0x00050080, 0x00000008,
++    0x000006DF, 0x000006DD, 0x00000D78, 0x00050041, 0x00000009, 0x000006E0, 0x000005B1, 0x000006DF,
++    0x0004003D, 0x00000008, 0x000006E1, 0x000006E0, 0x000500C7, 0x00000008, 0x000006E2, 0x000006E1,
++    0x00000342, 0x00070050, 0x00000020, 0x00000C91, 0x00000D83, 0x00000D81, 0x00000D7E, 0x00000D7B,
++    0x0003003E, 0x000005BB, 0x00000C91, 0x000500C2, 0x00000008, 0x000008C0, 0x00000D85, 0x0000003B,
++    0x000500C7, 0x00000008, 0x000008C2, 0x00000D85, 0x00000110, 0x000500C4, 0x00000008, 0x000008C6,
++    0x000006E2, 0x000008C2, 0x00050041, 0x00000009, 0x000008C7, 0x000005BB, 0x000008C0, 0x0004003D,
++    0x00000008, 0x000008C8, 0x000008C7, 0x000500C5, 0x00000008, 0x000008C9, 0x000008C8, 0x000008C6,
++    0x0003003E, 0x000008C7, 0x000008C9, 0x00050080, 0x00000008, 0x000008CD, 0x000008C2, 0x0000001F,
++    0x000500AC, 0x000000E3, 0x000008CE, 0x000008CD, 0x0000011D, 0x000300F7, 0x000008DA, 0x00000000,
++    0x000400FA, 0x000008CE, 0x000008CF, 0x000008DA, 0x000200F8, 0x000008CF, 0x00050080, 0x00000008,
++    0x000008D1, 0x000008C0, 0x000000E2, 0x00050082, 0x00000008, 0x000008D4, 0x0000011D, 0x000008C2,
++    0x000500C2, 0x00000008, 0x000008D5, 0x000006E2, 0x000008D4, 0x00050041, 0x00000009, 0x000008D6,
++    0x000005BB, 0x000008D1, 0x0004003D, 0x00000008, 0x000008D7, 0x000008D6, 0x000500C5, 0x00000008,
++    0x000008D8, 0x000008D7, 0x000008D5, 0x0003003E, 0x000008D6, 0x000008D8, 0x000200F9, 0x000008DA,
++    0x000200F8, 0x000008DA, 0x0004003D, 0x00000020, 0x000006E6, 0x000005BB, 0x00050080, 0x00000008,
++    0x000006E8, 0x00000D85, 0x0000001F, 0x0003003E, 0x000005BF, 0x00000351, 0x00050041, 0x00000009,
++    0x000006EC, 0x000005BF, 0x00000D78, 0x0004003D, 0x00000008, 0x000006ED, 0x000006EC, 0x000500C2,
++    0x00000008, 0x000006EE, 0x000008BB, 0x000006ED, 0x0003003E, 0x000005C0, 0x0000034E, 0x00050041,
++    0x00000009, 0x000006F0, 0x000005C0, 0x00000D78, 0x0004003D, 0x00000008, 0x000006F1, 0x000006F0,
++    0x000500C4, 0x00000008, 0x000006F2, 0x000000E2, 0x000006F1, 0x00050082, 0x00000008, 0x000006F3,
++    0x000006F2, 0x000000E2, 0x000500C7, 0x00000008, 0x000006F4, 0x000006EE, 0x000006F3, 0x0003003E,
++    0x000005C1, 0x000006E6, 0x0003003E, 0x000005C4, 0x0000034E, 0x00050041, 0x00000009, 0x000006F7,
++    0x000005C4, 0x00000D78, 0x0004003D, 0x00000008, 0x000006F8, 0x000006F7, 0x000500C2, 0x00000008,
++    0x000008DF, 0x000006E8, 0x0000003B, 0x000500C7, 0x00000008, 0x000008E1, 0x000006E8, 0x00000110,
++    0x000500C4, 0x00000008, 0x000008E5, 0x000006F4, 0x000008E1, 0x00050041, 0x00000009, 0x000008E6,
++    0x000005C1, 0x000008DF, 0x0004003D, 0x00000008, 0x000008E7, 0x000008E6, 0x000500C5, 0x00000008,
++    0x000008E8, 0x000008E7, 0x000008E5, 0x0003003E, 0x000008E6, 0x000008E8, 0x00050080, 0x00000008,
++    0x000008EC, 0x000008E1, 0x000006F8, 0x000500AC, 0x000000E3, 0x000008ED, 0x000008EC, 0x0000011D,
++    0x000300F7, 0x000008F9, 0x00000000, 0x000400FA, 0x000008ED, 0x000008EE, 0x000008F9, 0x000200F8,
++    0x000008EE, 0x00050080, 0x00000008, 0x000008F0, 0x000008DF, 0x000000E2, 0x00050082, 0x00000008,
++    0x000008F3, 0x0000011D, 0x000008E1, 0x000500C2, 0x00000008, 0x000008F4, 0x000006F4, 0x000008F3,
++    0x00050041, 0x00000009, 0x000008F5, 0x000005C1, 0x000008F0, 0x0004003D, 0x00000008, 0x000008F6,
++    0x000008F5, 0x000500C5, 0x00000008, 0x000008F7, 0x000008F6, 0x000008F4, 0x0003003E, 0x000008F5,
++    0x000008F7, 0x000200F9, 0x000008F9, 0x000200F8, 0x000008F9, 0x0004003D, 0x00000020, 0x000006FA,
++    0x000005C1, 0x00050051, 0x00000008, 0x00000C96, 0x000006FA, 0x00000000, 0x00050051, 0x00000008,
++    0x00000C97, 0x000006FA, 0x00000001, 0x00050051, 0x00000008, 0x00000C98, 0x000006FA, 0x00000002,
++    0x00050051, 0x00000008, 0x00000C99, 0x000006FA, 0x00000003, 0x0003003E, 0x000005C6, 0x0000034E,
++    0x00050041, 0x00000009, 0x000006FC, 0x000005C6, 0x00000D78, 0x0004003D, 0x00000008, 0x000006FD,
++    0x000006FC, 0x00050080, 0x00000008, 0x000006FF, 0x000006E8, 0x000006FD, 0x000200F9, 0x00000700,
++    0x000200F8, 0x00000700, 0x00050080, 0x00000008, 0x00000702, 0x00000D78, 0x00000057, 0x000200F9,
++    0x000006D6, 0x000200F8, 0x00000703, 0x000200F9, 0x00000704, 0x000200F8, 0x00000704, 0x00050080,
++    0x00000008, 0x00000706, 0x00000CF8, 0x00000057, 0x000200F9, 0x000006B5, 0x000200F8, 0x00000707,
++    0x000200F9, 0x00000708, 0x000200F8, 0x00000708, 0x000700F5, 0x00000008, 0x00000CFB, 0x00000199,
++    0x00000707, 0x00000DAE, 0x0000075F, 0x000700F5, 0x00000008, 0x00000CFA, 0x00000199, 0x00000707,
++    0x00000DAD, 0x0000075F, 0x000700F5, 0x00000008, 0x00000CF9, 0x00000199, 0x00000707, 0x00000761,
++    0x0000075F, 0x000500B0, 0x000000E3, 0x0000070B, 0x00000CF9, 0x000001A7, 0x000400F6, 0x00000762,
++    0x0000075F, 0x00000000, 0x000400FA, 0x0000070B, 0x0000070C, 0x00000762, 0x000200F8, 0x0000070C,
++    0x00050051, 0x00000008, 0x0000070E, 0x00000CDF, 0x00000003, 0x00050084, 0x00000008, 0x00000710,
++    0x000000E6, 0x00000CF9, 0x000500C2, 0x00000008, 0x00000711, 0x0000070E, 0x00000710, 0x000500C7,
++    0x00000008, 0x00000712, 0x00000711, 0x000000FC, 0x000500AA, 0x000000E3, 0x00000714, 0x00000712,
++    0x00000199, 0x000300F7, 0x00000720, 0x00000000, 0x000400FA, 0x00000714, 0x00000715, 0x00000716,
++    0x000200F8, 0x00000715, 0x000200F9, 0x00000720, 0x000200F8, 0x00000716, 0x000500AA, 0x000000E3,
++    0x00000718, 0x00000712, 0x000000E2, 0x000300F7, 0x0000071E, 0x00000000, 0x000400FA, 0x00000718,
++    0x00000719, 0x0000071A, 0x000200F8, 0x00000719, 0x000200F9, 0x0000071E, 0x000200F8, 0x0000071A,
++    0x000500AA, 0x000000E3, 0x0000071C, 0x00000712, 0x000000E6, 0x000600A9, 0x00000008, 0x0000071D,
++    0x0000071C, 0x000000E2, 0x000000E6, 0x000200F9, 0x0000071E, 0x000200F8, 0x0000071E, 0x000700F5,
++    0x00000008, 0x00000D61, 0x000000FC, 0x00000719, 0x0000071D, 0x0000071A, 0x000200F9, 0x00000720,
++    0x000200F8, 0x00000720, 0x000700F5, 0x00000008, 0x00000D62, 0x00000199, 0x00000715, 0x00000D61,
++    0x0000071E, 0x000300F7, 0x00000726, 0x00000000, 0x000400FA, 0x0000069B, 0x00000723, 0x00000726,
++    0x000200F8, 0x00000723, 0x00050082, 0x00000008, 0x00000725, 0x000000FC, 0x00000D62, 0x000200F9,
++    0x00000726, 0x000200F8, 0x00000726, 0x000700F5, 0x00000008, 0x00000D65, 0x00000D62, 0x00000720,
++    0x00000725, 0x00000723, 0x000200F9, 0x00000727, 0x000200F8, 0x00000727, 0x000700F5, 0x00000006,
++    0x00000D74, 0x0000019B, 0x00000726, 0x00000E08, 0x0000072B, 0x000700F5, 0x00000008, 0x00000D66,
++    0x00000199, 0x00000726, 0x00000E09, 0x0000072B, 0x000700F5, 0x00000008, 0x00000D63, 0x00000199,
++    0x00000726, 0x0000074A, 0x0000072B, 0x000500B0, 0x000000E3, 0x0000072A, 0x00000D63, 0x0000001F,
++    0x000400F6, 0x0000074B, 0x0000072B, 0x00000000, 0x000400FA, 0x0000072A, 0x0000072B, 0x0000074B,
++    0x000200F8, 0x0000072B, 0x0003003E, 0x000005D2, 0x000003A8, 0x00050041, 0x00000009, 0x0000072E,
++    0x000005D2, 0x00000D63, 0x0004003D, 0x00000008, 0x0000072F, 0x0000072E, 0x00050082, 0x00000008,
++    0x00000730, 0x000003A7, 0x0000072F, 0x00050084, 0x00000008, 0x00000731, 0x0000065D, 0x00000730,
++    0x0003003E, 0x000005D3, 0x000003A8, 0x00050041, 0x00000009, 0x00000734, 0x000005D3, 0x00000D63,
++    0x0004003D, 0x00000008, 0x00000735, 0x00000734, 0x00050084, 0x00000008, 0x00000736, 0x00000660,
++    0x00000735, 0x00050080, 0x00000008, 0x00000737, 0x00000731, 0x00000736, 0x00050080, 0x00000008,
++    0x00000738, 0x00000737, 0x0000011D, 0x000500C2, 0x00000008, 0x00000739, 0x00000738, 0x000000A2,
++    0x0004007C, 0x00000006, 0x0000073A, 0x00000739, 0x00050041, 0x00000009, 0x0000073C, 0x00000590,
++    0x00000CF9, 0x0004003D, 0x00000008, 0x0000073D, 0x0000073C, 0x0004007C, 0x00000006, 0x0000073E,
++    0x0000073D, 0x00050082, 0x00000006, 0x0000073F, 0x0000073A, 0x0000073E, 0x0006000C, 0x00000006,
++    0x00000740, 0x00000001, 0x00000005, 0x0000073F, 0x000500B1, 0x000000E3, 0x00000743, 0x00000740,
++    0x00000D74, 0x000600A9, 0x00000006, 0x00000E08, 0x00000743, 0x00000740, 0x00000D74, 0x000600A9,
++    0x00000008, 0x00000E09, 0x00000743, 0x00000D63, 0x00000D66, 0x00050080, 0x00000008, 0x0000074A,
++    0x00000D63, 0x00000057, 0x000200F9, 0x00000727, 0x000200F8, 0x0000074B, 0x000500C4, 0x00000008,
++    0x0000074E, 0x00000D66, 0x0000004D, 0x000500C5, 0x00000008, 0x0000074F, 0x00000D65, 0x0000074E,
++    0x000500C7, 0x00000008, 0x00000751, 0x00000CF9, 0x00000213, 0x00050084, 0x00000008, 0x00000752,
++    0x0000001F, 0x00000751, 0x000500C4, 0x00000008, 0x00000753, 0x0000074F, 0x00000752, 0x000500B0,
++    0x000000E3, 0x00000755, 0x00000CF9, 0x00000173, 0x000300F7, 0x0000075E, 0x00000000, 0x000400FA,
++    0x00000755, 0x00000756, 0x0000075A, 0x000200F8, 0x00000756, 0x000500C5, 0x00000008, 0x00000759,
++    0x00000CFA, 0x00000753, 0x000200F9, 0x0000075E, 0x000200F8, 0x0000075A, 0x000500C5, 0x00000008,
++    0x0000075D, 0x00000CFB, 0x00000753, 0x000200F9, 0x0000075E, 0x000200F8, 0x0000075E, 0x000700F5,
++    0x00000008, 0x00000DAE, 0x00000CFB, 0x00000756, 0x0000075D, 0x0000075A, 0x000700F5, 0x00000008,
++    0x00000DAD, 0x00000759, 0x00000756, 0x00000CFA, 0x0000075A, 0x000200F9, 0x0000075F, 0x000200F8,
++    0x0000075F, 0x00050080, 0x00000008, 0x00000761, 0x00000CF9, 0x00000057, 0x000200F9, 0x00000708,
++    0x000200F8, 0x00000762, 0x000400CC, 0x00000008, 0x00000764, 0x00000CFA, 0x000400CC, 0x00000008,
++    0x00000767, 0x00000CFB, 0x000500C5, 0x00000008, 0x0000076B, 0x00000CFD, 0x000003E4, 0x00070050,
++    0x00000018, 0x00000775, 0x00000CFF, 0x0000076B, 0x00000767, 0x00000764, 0x00060041, 0x00000484,
++    0x0000049D, 0x00000498, 0x000001F6, 0x0000043E, 0x0003003E, 0x0000049D, 0x00000775, 0x00050080,
++    0x00000008, 0x0000049F, 0x0000043E, 0x000000E2, 0x00050051, 0x00000008, 0x0000094E, 0x00000CE1,
++    0x00000000, 0x000500C7, 0x00000008, 0x0000094F, 0x0000094E, 0x00000176, 0x000500C2, 0x00000008,
++    0x00000952, 0x0000094E, 0x00000072, 0x000500C7, 0x00000008, 0x00000953, 0x00000952, 0x00000176,
++    0x00050041, 0x00000009, 0x00000955, 0x000008FC, 0x000001F6, 0x0003003E, 0x00000955, 0x0000094F,
++    0x00050041, 0x00000009, 0x00000957, 0x000008FC, 0x00000057, 0x0003003E, 0x00000957, 0x00000953,
++    0x000500AC, 0x000000E3, 0x0000095A, 0x0000094F, 0x00000953, 0x000300F7, 0x0000098B, 0x00000000,
++    0x000400FA, 0x0000095A, 0x0000095B, 0x00000972, 0x000200F8, 0x0000095B, 0x000200F9, 0x0000095C,
++    0x000200F8, 0x0000095C, 0x000700F5, 0x00000008, 0x00000D01, 0x000000E6, 0x0000095B, 0x00000970,
++    0x00000960, 0x000500B0, 0x000000E3, 0x0000095F, 0x00000D01, 0x00000173, 0x000400F6, 0x00000971,
++    0x00000960, 0x00000000, 0x000400FA, 0x0000095F, 0x00000960, 0x00000971, 0x000200F8, 0x00000960,
++    0x00050082, 0x00000008, 0x00000963, 0x00000173, 0x00000D01, 0x00050084, 0x00000008, 0x00000965,
++    0x00000963, 0x0000094F, 0x00050082, 0x00000008, 0x00000967, 0x00000D01, 0x000000E2, 0x00050084,
++    0x00000008, 0x00000969, 0x00000967, 0x00000953, 0x00050080, 0x00000008, 0x0000096A, 0x00000965,
++    0x00000969, 0x00050080, 0x00000008, 0x0000096B, 0x0000096A, 0x000000FC, 0x00050086, 0x00000008,
++    0x0000096C, 0x0000096B, 0x00000213, 0x00050041, 0x00000009, 0x0000096D, 0x000008FC, 0x00000D01,
++    0x0003003E, 0x0000096D, 0x0000096C, 0x00050080, 0x00000008, 0x00000970, 0x00000D01, 0x00000057,
++    0x000200F9, 0x0000095C, 0x000200F8, 0x00000971, 0x000200F9, 0x0000098B, 0x000200F8, 0x00000972,
++    0x000200F9, 0x00000973, 0x000200F8, 0x00000973, 0x000700F5, 0x00000008, 0x00000D00, 0x000000E6,
++    0x00000972, 0x00000987, 0x00000977, 0x000500B0, 0x000000E3, 0x00000976, 0x00000D00, 0x00000220,
++    0x000400F6, 0x00000988, 0x00000977, 0x00000000, 0x000400FA, 0x00000976, 0x00000977, 0x00000988,
++    0x000200F8, 0x00000977, 0x00050082, 0x00000008, 0x0000097A, 0x00000220, 0x00000D00, 0x00050084,
++    0x00000008, 0x0000097C, 0x0000097A, 0x0000094F, 0x00050082, 0x00000008, 0x0000097E, 0x00000D00,
++    0x000000E2, 0x00050084, 0x00000008, 0x00000980, 0x0000097E, 0x00000953, 0x00050080, 0x00000008,
++    0x00000981, 0x0000097C, 0x00000980, 0x00050080, 0x00000008, 0x00000982, 0x00000981, 0x000000E6,
++    0x00050086, 0x00000008, 0x00000983, 0x00000982, 0x000001B3, 0x00050041, 0x00000009, 0x00000984,
++    0x000008FC, 0x00000D00, 0x0003003E, 0x00000984, 0x00000983, 0x00050080, 0x00000008, 0x00000987,
++    0x00000D00, 0x00000057, 0x000200F9, 0x00000973, 0x000200F8, 0x00000988, 0x00050041, 0x00000009,
++    0x00000989, 0x000008FC, 0x000000A2, 0x0003003E, 0x00000989, 0x00000199, 0x00050041, 0x00000009,
++    0x0000098A, 0x000008FC, 0x00000048, 0x0003003E, 0x0000098A, 0x00000176, 0x000200F9, 0x0000098B,
++    0x000200F8, 0x0000098B, 0x000500C2, 0x00000008, 0x0000098E, 0x0000094E, 0x00000068, 0x00050051,
++    0x00000008, 0x00000990, 0x00000CE1, 0x00000001, 0x000500C4, 0x00000008, 0x00000991, 0x00000990,
++    0x00000068, 0x000500C5, 0x00000008, 0x00000992, 0x0000098E, 0x00000991, 0x000500C2, 0x00000008,
++    0x00000995, 0x00000990, 0x00000068, 0x000200F9, 0x00000996, 0x000200F8, 0x00000996, 0x000700F5,
++    0x00000008, 0x00000D07, 0x00000199, 0x0000098B, 0x000009C8, 0x000009C9, 0x000700F5, 0x00000008,
++    0x00000D03, 0x00000176, 0x0000098B, 0x000009C3, 0x000009C9, 0x000700F5, 0x00000008, 0x00000D02,
++    0x00000199, 0x0000098B, 0x000009CB, 0x000009C9, 0x000500B0, 0x000000E3, 0x00000999, 0x00000D02,
++    0x000001A7, 0x000400F6, 0x000009CC, 0x000009C9, 0x00000000, 0x000400FA, 0x00000999, 0x0000099A,
++    0x000009CC, 0x000200F8, 0x0000099A, 0x00050084, 0x00000008, 0x0000099C, 0x000000FC, 0x00000D02,
++    0x00050080, 0x00000008, 0x0000099E, 0x0000099C, 0x000000FC, 0x000500B2, 0x000000E3, 0x0000099F,
++    0x0000099E, 0x0000011D, 0x000300F7, 0x000009B9, 0x00000000, 0x000400FA, 0x0000099F, 0x000009A0,
++    0x000009A5, 0x000200F8, 0x000009A0, 0x000500C2, 0x00000008, 0x000009A3, 0x00000992, 0x0000099C,
++    0x000500C7, 0x00000008, 0x000009A4, 0x000009A3, 0x00000213, 0x000200F9, 0x000009B9, 0x000200F8,
++    0x000009A5, 0x000500AE, 0x000000E3, 0x000009A7, 0x0000099C, 0x0000011D, 0x000300F7, 0x000009B8,
++    0x00000000, 0x000400FA, 0x000009A7, 0x000009A8, 0x000009AE, 0x000200F8, 0x000009A8, 0x00050082,
++    0x00000008, 0x000009AB, 0x0000099C, 0x0000011D, 0x000500C2, 0x00000008, 0x000009AC, 0x00000995,
++    0x000009AB, 0x000500C7, 0x00000008, 0x000009AD, 0x000009AC, 0x00000213, 0x000200F9, 0x000009B8,
++    0x000200F8, 0x000009AE, 0x000500C2, 0x00000008, 0x000009B1, 0x00000992, 0x0000099C, 0x00050082,
++    0x00000008, 0x000009B4, 0x0000011D, 0x0000099C, 0x000500C4, 0x00000008, 0x000009B5, 0x00000995,
++    0x000009B4, 0x000500C5, 0x00000008, 0x000009B6, 0x000009B1, 0x000009B5, 0x000500C7, 0x00000008,
++    0x000009B7, 0x000009B6, 0x00000213, 0x000200F9, 0x000009B8, 0x000200F8, 0x000009B8, 0x000700F5,
++    0x00000008, 0x00000D5C, 0x000009AD, 0x000009A8, 0x000009B7, 0x000009AE, 0x000200F9, 0x000009B9,
++    0x000200F8, 0x000009B9, 0x000700F5, 0x00000008, 0x00000D5B, 0x000009A4, 0x000009A0, 0x00000D5C,
++    0x000009B8, 0x00050041, 0x00000009, 0x000009BC, 0x000008FC, 0x00000D5B, 0x0004003D, 0x00000008,
++    0x000009BD, 0x000009BC, 0x00050041, 0x00000009, 0x000009BE, 0x00000906, 0x00000D02, 0x0003003E,
++    0x000009BE, 0x000009BD, 0x0004003D, 0x00000008, 0x000009C2, 0x000009BE, 0x0007000C, 0x00000008,
++    0x000009C3, 0x00000001, 0x00000026, 0x00000D03, 0x000009C2, 0x0004003D, 0x00000008, 0x000009C7,
++    0x000009BE, 0x0007000C, 0x00000008, 0x000009C8, 0x00000001, 0x00000029, 0x00000D07, 0x000009C7,
++    0x000200F9, 0x000009C9, 0x000200F8, 0x000009C9, 0x00050080, 0x00000008, 0x000009CB, 0x00000D02,
++    0x00000057, 0x000200F9, 0x00000996, 0x000200F8, 0x000009CC, 0x000200F9, 0x00000AF3, 0x000200F8,
++    0x00000AF3, 0x000700F5, 0x00000006, 0x00000D57, 0x0000019B, 0x000009CC, 0x00000E0A, 0x00000AF7,
++    0x000700F5, 0x00000008, 0x00000D05, 0x00000199, 0x000009CC, 0x00000E0B, 0x00000AF7, 0x000700F5,
++    0x00000008, 0x00000D04, 0x00000199, 0x000009CC, 0x00000B09, 0x00000AF7, 0x000500B0, 0x000000E3,
++    0x00000AF6, 0x00000D04, 0x000001A3, 0x000400F6, 0x00000B0A, 0x00000AF7, 0x00000000, 0x000400FA,
++    0x00000AF6, 0x00000AF7, 0x00000B0A, 0x000200F8, 0x00000AF7, 0x0003003E, 0x00000AF0, 0x000001D3,
++    0x00050041, 0x00000009, 0x00000AF9, 0x00000AF0, 0x00000D04, 0x0004003D, 0x00000008, 0x00000AFA,
++    0x00000AF9, 0x0004007C, 0x00000006, 0x00000AFB, 0x00000AFA, 0x0004007C, 0x00000006, 0x00000AFD,
++    0x00000D03, 0x00050082, 0x00000006, 0x00000AFE, 0x00000AFB, 0x00000AFD, 0x0006000C, 0x00000006,
++    0x00000AFF, 0x00000001, 0x00000005, 0x00000AFE, 0x000500B1, 0x000000E3, 0x00000B02, 0x00000AFF,
++    0x00000D57, 0x000600A9, 0x00000006, 0x00000E0A, 0x00000B02, 0x00000AFF, 0x00000D57, 0x000600A9,
++    0x00000008, 0x00000E0B, 0x00000B02, 0x00000D04, 0x00000D05, 0x00050080, 0x00000008, 0x00000B09,
++    0x00000D04, 0x00000057, 0x000200F9, 0x00000AF3, 0x000200F8, 0x00000B0A, 0x000200F9, 0x00000B13,
++    0x000200F8, 0x00000B13, 0x000700F5, 0x00000006, 0x00000D55, 0x0000019B, 0x00000B0A, 0x00000E0C,
++    0x00000B17, 0x000700F5, 0x00000008, 0x00000D09, 0x00000199, 0x00000B0A, 0x00000E0D, 0x00000B17,
++    0x000700F5, 0x00000008, 0x00000D08, 0x00000199, 0x00000B0A, 0x00000B29, 0x00000B17, 0x000500B0,
++    0x000000E3, 0x00000B16, 0x00000D08, 0x000001A3, 0x000400F6, 0x00000B2A, 0x00000B17, 0x00000000,
++    0x000400FA, 0x00000B16, 0x00000B17, 0x00000B2A, 0x000200F8, 0x00000B17, 0x0003003E, 0x00000B10,
++    0x000001D3, 0x00050041, 0x00000009, 0x00000B19, 0x00000B10, 0x00000D08, 0x0004003D, 0x00000008,
++    0x00000B1A, 0x00000B19, 0x0004007C, 0x00000006, 0x00000B1B, 0x00000B1A, 0x0004007C, 0x00000006,
++    0x00000B1D, 0x00000D07, 0x00050082, 0x00000006, 0x00000B1E, 0x00000B1B, 0x00000B1D, 0x0006000C,
++    0x00000006, 0x00000B1F, 0x00000001, 0x00000005, 0x00000B1E, 0x000500B1, 0x000000E3, 0x00000B22,
++    0x00000B1F, 0x00000D55, 0x000600A9, 0x00000006, 0x00000E0C, 0x00000B22, 0x00000B1F, 0x00000D55,
++    0x000600A9, 0x00000008, 0x00000E0D, 0x00000B22, 0x00000D08, 0x00000D09, 0x00050080, 0x00000008,
++    0x00000B29, 0x00000D08, 0x00000057, 0x000200F9, 0x00000B13, 0x000200F8, 0x00000B2A, 0x0003003E,
++    0x0000090C, 0x000001D3, 0x00050041, 0x00000009, 0x000009D2, 0x0000090C, 0x00000D05, 0x0004003D,
++    0x00000008, 0x000009D3, 0x000009D2, 0x0003003E, 0x0000090E, 0x000001D3, 0x00050041, 0x00000009,
++    0x000009D5, 0x0000090E, 0x00000D09, 0x0004003D, 0x00000008, 0x000009D6, 0x000009D5, 0x00050051,
++    0x00000008, 0x000009D8, 0x00000CE1, 0x00000002, 0x000500C7, 0x00000008, 0x000009D9, 0x000009D8,
++    0x00000294, 0x000500C2, 0x00000008, 0x00000B32, 0x000009D9, 0x00000044, 0x000500C7, 0x00000008,
++    0x00000B33, 0x00000B32, 0x00000110, 0x000500C2, 0x00000008, 0x00000B35, 0x000009D9, 0x0000003B,
++    0x000500C7, 0x00000008, 0x00000B36, 0x00000B35, 0x00000181, 0x000500C7, 0x00000008, 0x00000B38,
++    0x000009D9, 0x00000110, 0x000500C4, 0x00000008, 0x00000B3A, 0x00000B33, 0x00000065, 0x000500C2,
++    0x00000008, 0x00000B3C, 0x00000B33, 0x0000004D, 0x000500C5, 0x00000008, 0x00000B3D, 0x00000B3A,
++    0x00000B3C, 0x000500C4, 0x00000008, 0x00000B3F, 0x00000B36, 0x0000004D, 0x000500C2, 0x00000008,
++    0x00000B41, 0x00000B36, 0x00000050, 0x000500C5, 0x00000008, 0x00000B42, 0x00000B3F, 0x00000B41,
++    0x000500C4, 0x00000008, 0x00000B44, 0x00000B38, 0x00000065, 0x000500C2, 0x00000008, 0x00000B46,
++    0x00000B38, 0x0000004D, 0x000500C5, 0x00000008, 0x00000B47, 0x00000B44, 0x00000B46, 0x000500C2,
++    0x00000008, 0x000009DD, 0x000009D8, 0x00000068, 0x000500C2, 0x00000008, 0x00000B4F, 0x000009DD,
++    0x00000044, 0x000500C7, 0x00000008, 0x00000B50, 0x00000B4F, 0x00000110, 0x000500C2, 0x00000008,
++    0x00000B52, 0x000009DD, 0x0000003B, 0x000500C7, 0x00000008, 0x00000B53, 0x00000B52, 0x00000181,
++    0x000500C7, 0x00000008, 0x00000B55, 0x000009DD, 0x00000110, 0x000500C4, 0x00000008, 0x00000B57,
++    0x00000B50, 0x00000065, 0x000500C2, 0x00000008, 0x00000B59, 0x00000B50, 0x0000004D, 0x000500C5,
++    0x00000008, 0x00000B5A, 0x00000B57, 0x00000B59, 0x000500C4, 0x00000008, 0x00000B5C, 0x00000B53,
++    0x0000004D, 0x000500C2, 0x00000008, 0x00000B5E, 0x00000B53, 0x00000050, 0x000500C5, 0x00000008,
++    0x00000B5F, 0x00000B5C, 0x00000B5E, 0x000500C4, 0x00000008, 0x00000B61, 0x00000B55, 0x00000065,
++    0x000500C2, 0x00000008, 0x00000B63, 0x00000B55, 0x0000004D, 0x000500C5, 0x00000008, 0x00000B64,
++    0x00000B61, 0x00000B63, 0x000200F9, 0x00000B6D, 0x000200F8, 0x00000B6D, 0x000700F5, 0x00000006,
++    0x00000D53, 0x0000019B, 0x00000B2A, 0x00000E0E, 0x00000B71, 0x000700F5, 0x00000008, 0x00000D0B,
++    0x00000199, 0x00000B2A, 0x00000E0F, 0x00000B71, 0x000700F5, 0x00000008, 0x00000D0A, 0x00000199,
++    0x00000B2A, 0x00000B83, 0x00000B71, 0x000500B0, 0x000000E3, 0x00000B70, 0x00000D0A, 0x000001A3,
++    0x000400F6, 0x00000B84, 0x00000B71, 0x00000000, 0x000400FA, 0x00000B70, 0x00000B71, 0x00000B84,
++    0x000200F8, 0x00000B71, 0x0003003E, 0x00000B6A, 0x000001D3, 0x00050041, 0x00000009, 0x00000B73,
++    0x00000B6A, 0x00000D0A, 0x0004003D, 0x00000008, 0x00000B74, 0x00000B73, 0x0004007C, 0x00000006,
++    0x00000B75, 0x00000B74, 0x0004007C, 0x00000006, 0x00000B77, 0x00000B3D, 0x00050082, 0x00000006,
++    0x00000B78, 0x00000B75, 0x00000B77, 0x0006000C, 0x00000006, 0x00000B79, 0x00000001, 0x00000005,
++    0x00000B78, 0x000500B1, 0x000000E3, 0x00000B7C, 0x00000B79, 0x00000D53, 0x000600A9, 0x00000006,
++    0x00000E0E, 0x00000B7C, 0x00000B79, 0x00000D53, 0x000600A9, 0x00000008, 0x00000E0F, 0x00000B7C,
++    0x00000D0A, 0x00000D0B, 0x00050080, 0x00000008, 0x00000B83, 0x00000D0A, 0x00000057, 0x000200F9,
++    0x00000B6D, 0x000200F8, 0x00000B84, 0x000200F9, 0x00000B8D, 0x000200F8, 0x00000B8D, 0x000700F5,
++    0x00000006, 0x00000D51, 0x0000019B, 0x00000B84, 0x00000E10, 0x00000B91, 0x000700F5, 0x00000008,
++    0x00000D0D, 0x00000199, 0x00000B84, 0x00000E11, 0x00000B91, 0x000700F5, 0x00000008, 0x00000D0C,
++    0x00000199, 0x00000B84, 0x00000BA3, 0x00000B91, 0x000500B0, 0x000000E3, 0x00000B90, 0x00000D0C,
++    0x000001A3, 0x000400F6, 0x00000BA4, 0x00000B91, 0x00000000, 0x000400FA, 0x00000B90, 0x00000B91,
++    0x00000BA4, 0x000200F8, 0x00000B91, 0x0003003E, 0x00000B8A, 0x000001D3, 0x00050041, 0x00000009,
++    0x00000B93, 0x00000B8A, 0x00000D0C, 0x0004003D, 0x00000008, 0x00000B94, 0x00000B93, 0x0004007C,
++    0x00000006, 0x00000B95, 0x00000B94, 0x0004007C, 0x00000006, 0x00000B97, 0x00000B42, 0x00050082,
++    0x00000006, 0x00000B98, 0x00000B95, 0x00000B97, 0x0006000C, 0x00000006, 0x00000B99, 0x00000001,
++    0x00000005, 0x00000B98, 0x000500B1, 0x000000E3, 0x00000B9C, 0x00000B99, 0x00000D51, 0x000600A9,
++    0x00000006, 0x00000E10, 0x00000B9C, 0x00000B99, 0x00000D51, 0x000600A9, 0x00000008, 0x00000E11,
++    0x00000B9C, 0x00000D0C, 0x00000D0D, 0x00050080, 0x00000008, 0x00000BA3, 0x00000D0C, 0x00000057,
++    0x000200F9, 0x00000B8D, 0x000200F8, 0x00000BA4, 0x000200F9, 0x00000BAD, 0x000200F8, 0x00000BAD,
++    0x000700F5, 0x00000006, 0x00000D4F, 0x0000019B, 0x00000BA4, 0x00000E12, 0x00000BB1, 0x000700F5,
++    0x00000008, 0x00000D0F, 0x00000199, 0x00000BA4, 0x00000E13, 0x00000BB1, 0x000700F5, 0x00000008,
++    0x00000D0E, 0x00000199, 0x00000BA4, 0x00000BC3, 0x00000BB1, 0x000500B0, 0x000000E3, 0x00000BB0,
++    0x00000D0E, 0x000001A3, 0x000400F6, 0x00000BC4, 0x00000BB1, 0x00000000, 0x000400FA, 0x00000BB0,
++    0x00000BB1, 0x00000BC4, 0x000200F8, 0x00000BB1, 0x0003003E, 0x00000BAA, 0x000001D3, 0x00050041,
++    0x00000009, 0x00000BB3, 0x00000BAA, 0x00000D0E, 0x0004003D, 0x00000008, 0x00000BB4, 0x00000BB3,
++    0x0004007C, 0x00000006, 0x00000BB5, 0x00000BB4, 0x0004007C, 0x00000006, 0x00000BB7, 0x00000B47,
++    0x00050082, 0x00000006, 0x00000BB8, 0x00000BB5, 0x00000BB7, 0x0006000C, 0x00000006, 0x00000BB9,
++    0x00000001, 0x00000005, 0x00000BB8, 0x000500B1, 0x000000E3, 0x00000BBC, 0x00000BB9, 0x00000D4F,
++    0x000600A9, 0x00000006, 0x00000E12, 0x00000BBC, 0x00000BB9, 0x00000D4F, 0x000600A9, 0x00000008,
++    0x00000E13, 0x00000BBC, 0x00000D0E, 0x00000D0F, 0x00050080, 0x00000008, 0x00000BC3, 0x00000D0E,
++    0x00000057, 0x000200F9, 0x00000BAD, 0x000200F8, 0x00000BC4, 0x00060050, 0x0000002D, 0x000009E8,
++    0x00000D0B, 0x00000D0D, 0x00000D0F, 0x000200F9, 0x00000BCD, 0x000200F8, 0x00000BCD, 0x000700F5,
++    0x00000006, 0x00000D4D, 0x0000019B, 0x00000BC4, 0x00000E14, 0x00000BD1, 0x000700F5, 0x00000008,
++    0x00000D11, 0x00000199, 0x00000BC4, 0x00000E15, 0x00000BD1, 0x000700F5, 0x00000008, 0x00000D10,
++    0x00000199, 0x00000BC4, 0x00000BE3, 0x00000BD1, 0x000500B0, 0x000000E3, 0x00000BD0, 0x00000D10,
++    0x000001A3, 0x000400F6, 0x00000BE4, 0x00000BD1, 0x00000000, 0x000400FA, 0x00000BD0, 0x00000BD1,
++    0x00000BE4, 0x000200F8, 0x00000BD1, 0x0003003E, 0x00000BCA, 0x000001D3, 0x00050041, 0x00000009,
++    0x00000BD3, 0x00000BCA, 0x00000D10, 0x0004003D, 0x00000008, 0x00000BD4, 0x00000BD3, 0x0004007C,
++    0x00000006, 0x00000BD5, 0x00000BD4, 0x0004007C, 0x00000006, 0x00000BD7, 0x00000B5A, 0x00050082,
++    0x00000006, 0x00000BD8, 0x00000BD5, 0x00000BD7, 0x0006000C, 0x00000006, 0x00000BD9, 0x00000001,
++    0x00000005, 0x00000BD8, 0x000500B1, 0x000000E3, 0x00000BDC, 0x00000BD9, 0x00000D4D, 0x000600A9,
++    0x00000006, 0x00000E14, 0x00000BDC, 0x00000BD9, 0x00000D4D, 0x000600A9, 0x00000008, 0x00000E15,
++    0x00000BDC, 0x00000D10, 0x00000D11, 0x00050080, 0x00000008, 0x00000BE3, 0x00000D10, 0x00000057,
++    0x000200F9, 0x00000BCD, 0x000200F8, 0x00000BE4, 0x000200F9, 0x00000BED, 0x000200F8, 0x00000BED,
++    0x000700F5, 0x00000006, 0x00000D4B, 0x0000019B, 0x00000BE4, 0x00000E16, 0x00000BF1, 0x000700F5,
++    0x00000008, 0x00000D13, 0x00000199, 0x00000BE4, 0x00000E17, 0x00000BF1, 0x000700F5, 0x00000008,
++    0x00000D12, 0x00000199, 0x00000BE4, 0x00000C03, 0x00000BF1, 0x000500B0, 0x000000E3, 0x00000BF0,
++    0x00000D12, 0x000001A3, 0x000400F6, 0x00000C04, 0x00000BF1, 0x00000000, 0x000400FA, 0x00000BF0,
++    0x00000BF1, 0x00000C04, 0x000200F8, 0x00000BF1, 0x0003003E, 0x00000BEA, 0x000001D3, 0x00050041,
++    0x00000009, 0x00000BF3, 0x00000BEA, 0x00000D12, 0x0004003D, 0x00000008, 0x00000BF4, 0x00000BF3,
++    0x0004007C, 0x00000006, 0x00000BF5, 0x00000BF4, 0x0004007C, 0x00000006, 0x00000BF7, 0x00000B5F,
++    0x00050082, 0x00000006, 0x00000BF8, 0x00000BF5, 0x00000BF7, 0x0006000C, 0x00000006, 0x00000BF9,
++    0x00000001, 0x00000005, 0x00000BF8, 0x000500B1, 0x000000E3, 0x00000BFC, 0x00000BF9, 0x00000D4B,
++    0x000600A9, 0x00000006, 0x00000E16, 0x00000BFC, 0x00000BF9, 0x00000D4B, 0x000600A9, 0x00000008,
++    0x00000E17, 0x00000BFC, 0x00000D12, 0x00000D13, 0x00050080, 0x00000008, 0x00000C03, 0x00000D12,
++    0x00000057, 0x000200F9, 0x00000BED, 0x000200F8, 0x00000C04, 0x000200F9, 0x00000C0D, 0x000200F8,
++    0x00000C0D, 0x000700F5, 0x00000006, 0x00000D49, 0x0000019B, 0x00000C04, 0x00000E18, 0x00000C11,
++    0x000700F5, 0x00000008, 0x00000D15, 0x00000199, 0x00000C04, 0x00000E19, 0x00000C11, 0x000700F5,
++    0x00000008, 0x00000D14, 0x00000199, 0x00000C04, 0x00000C23, 0x00000C11, 0x000500B0, 0x000000E3,
++    0x00000C10, 0x00000D14, 0x000001A3, 0x000400F6, 0x00000C24, 0x00000C11, 0x00000000, 0x000400FA,
++    0x00000C10, 0x00000C11, 0x00000C24, 0x000200F8, 0x00000C11, 0x0003003E, 0x00000C0A, 0x000001D3,
++    0x00050041, 0x00000009, 0x00000C13, 0x00000C0A, 0x00000D14, 0x0004003D, 0x00000008, 0x00000C14,
++    0x00000C13, 0x0004007C, 0x00000006, 0x00000C15, 0x00000C14, 0x0004007C, 0x00000006, 0x00000C17,
++    0x00000B64, 0x00050082, 0x00000006, 0x00000C18, 0x00000C15, 0x00000C17, 0x0006000C, 0x00000006,
++    0x00000C19, 0x00000001, 0x00000005, 0x00000C18, 0x000500B1, 0x000000E3, 0x00000C1C, 0x00000C19,
++    0x00000D49, 0x000600A9, 0x00000006, 0x00000E18, 0x00000C1C, 0x00000C19, 0x00000D49, 0x000600A9,
++    0x00000008, 0x00000E19, 0x00000C1C, 0x00000D14, 0x00000D15, 0x00050080, 0x00000008, 0x00000C23,
++    0x00000D14, 0x00000057, 0x000200F9, 0x00000C0D, 0x000200F8, 0x00000C24, 0x00060050, 0x0000002D,
++    0x000009F2, 0x00000D11, 0x00000D13, 0x00000D15, 0x0003003E, 0x0000091C, 0x000001D3, 0x00050041,
++    0x00000009, 0x000009F5, 0x0000091C, 0x00000D0B, 0x0004003D, 0x00000008, 0x000009F6, 0x000009F5,
++    0x0003003E, 0x0000091D, 0x000001D3, 0x00050041, 0x00000009, 0x000009F9, 0x0000091D, 0x00000D0D,
++    0x0004003D, 0x00000008, 0x000009FA, 0x000009F9, 0x00050080, 0x00000008, 0x000009FB, 0x000009F6,
++    0x000009FA, 0x0003003E, 0x0000091E, 0x000001D3, 0x00050041, 0x00000009, 0x000009FE, 0x0000091E,
++    0x00000D0F, 0x0004003D, 0x00000008, 0x000009FF, 0x000009FE, 0x00050080, 0x00000008, 0x00000A00,
++    0x000009FB, 0x000009FF, 0x0003003E, 0x00000920, 0x000001D3, 0x00050041, 0x00000009, 0x00000A03,
++    0x00000920, 0x00000D11, 0x0004003D, 0x00000008, 0x00000A04, 0x00000A03, 0x0003003E, 0x00000921,
++    0x000001D3, 0x00050041, 0x00000009, 0x00000A07, 0x00000921, 0x00000D13, 0x0004003D, 0x00000008,
++    0x00000A08, 0x00000A07, 0x00050080, 0x00000008, 0x00000A09, 0x00000A04, 0x00000A08, 0x0003003E,
++    0x00000922, 0x000001D3, 0x00050041, 0x00000009, 0x00000A0C, 0x00000922, 0x00000D15, 0x0004003D,
++    0x00000008, 0x00000A0D, 0x00000A0C, 0x00050080, 0x00000008, 0x00000A0E, 0x00000A09, 0x00000A0D,
++    0x000500AC, 0x000000E3, 0x00000A11, 0x00000A00, 0x00000A0E, 0x00060050, 0x000002E7, 0x00000A15,
++    0x00000A11, 0x00000A11, 0x00000A11, 0x000600A9, 0x0000002D, 0x00000A16, 0x00000A15, 0x000009F2,
++    0x000009E8, 0x000600A9, 0x0000002D, 0x00000A1B, 0x00000A15, 0x000009E8, 0x000009F2, 0x00050051,
++    0x00000008, 0x00000A1D, 0x00000A16, 0x00000000, 0x00050051, 0x00000008, 0x00000A1F, 0x00000A1B,
++    0x00000000, 0x00050051, 0x00000008, 0x00000A21, 0x00000A16, 0x00000001, 0x00050051, 0x00000008,
++    0x00000A23, 0x00000A1B, 0x00000001, 0x00050051, 0x00000008, 0x00000A25, 0x00000A16, 0x00000002,
++    0x00050051, 0x00000008, 0x00000A27, 0x00000A1B, 0x00000002, 0x000B0050, 0x000001F3, 0x00000A2A,
++    0x00000A1D, 0x00000A1F, 0x00000A21, 0x00000A23, 0x00000A25, 0x00000A27, 0x00000D05, 0x00000D09,
++    0x0003003E, 0x00000927, 0x00000A2A, 0x000200F9, 0x00000A2B, 0x000200F8, 0x00000A2B, 0x000700F5,
++    0x00000008, 0x00000D1D, 0x000002F1, 0x00000C24, 0x00000D40, 0x00000A7A, 0x000700F5, 0x00000008,
++    0x00000D1B, 0x00000199, 0x00000C24, 0x00000D3E, 0x00000A7A, 0x000700F5, 0x00000008, 0x00000D16,
++    0x00000199, 0x00000C24, 0x00000A7C, 0x00000A7A, 0x000700F5, 0x00000008, 0x00000D44, 0x00000304,
++    0x00000C24, 0x00000D42, 0x00000A7A, 0x000700F5, 0x00000008, 0x00000D3D, 0x00000199, 0x00000C24,
++    0x00000D3B, 0x00000A7A, 0x000700F5, 0x00000008, 0x00000D3A, 0x00000199, 0x00000C24, 0x00000D38,
++    0x00000A7A, 0x000500B0, 0x000000E3, 0x00000A2E, 0x00000D16, 0x000000E6, 0x000400F6, 0x00000A7D,
++    0x00000A7A, 0x00000000, 0x000400FA, 0x00000A2E, 0x00000A2F, 0x00000A7D, 0x000200F8, 0x00000A2F,
++    0x000500AA, 0x000000E3, 0x00000A31, 0x00000D16, 0x00000199, 0x000600A9, 0x00000008, 0x00000A32,
++    0x00000A31, 0x000001B3, 0x000000FC, 0x000200F9, 0x00000A33, 0x000200F8, 0x00000A33, 0x000700F5,
++    0x00000008, 0x00000D34, 0x00000199, 0x00000A2F, 0x00000A45, 0x00000A38, 0x000700F5, 0x00000008,
++    0x00000D33, 0x00000199, 0x00000A2F, 0x00000A48, 0x00000A38, 0x000500B0, 0x000000E3, 0x00000A37,
++    0x00000D33, 0x00000A32, 0x000400F6, 0x00000A49, 0x00000A38, 0x00000000, 0x000400FA, 0x00000A37,
++    0x00000A38, 0x00000A49, 0x000200F8, 0x00000A38, 0x00050084, 0x00000008, 0x00000A3A, 0x000001B3,
++    0x00000D16, 0x00050080, 0x00000008, 0x00000A3C, 0x00000A3A, 0x00000D33, 0x00050041, 0x00000009,
++    0x00000A3D, 0x00000927, 0x00000A3C, 0x0004003D, 0x00000008, 0x00000A3E, 0x00000A3D, 0x000500C2,
++    0x00000008, 0x00000A3F, 0x00000A3E, 0x00000050, 0x0003003E, 0x0000092D, 0x00000324, 0x00050041,
++    0x00000009, 0x00000A41, 0x0000092D, 0x00000D33, 0x0004003D, 0x00000008, 0x00000A42, 0x00000A41,
++    0x00050084, 0x00000008, 0x00000A43, 0x00000A3F, 0x00000A42, 0x00050080, 0x00000008, 0x00000A45,
++    0x00000D34, 0x00000A43, 0x00050080, 0x00000008, 0x00000A48, 0x00000D33, 0x00000057, 0x000200F9,
++    0x00000A33, 0x000200F8, 0x00000A49, 0x000500C2, 0x00000008, 0x00000C2A, 0x00000D34, 0x0000004D,
++    0x0003003E, 0x00000C26, 0x0000016A, 0x00050041, 0x00000009, 0x00000C2B, 0x00000C26, 0x00000C2A,
++    0x0004003D, 0x00000008, 0x00000C2C, 0x00000C2B, 0x000500C7, 0x00000008, 0x00000C2E, 0x00000D34,
++    0x000000FC, 0x00050084, 0x00000008, 0x00000C2F, 0x00000C2E, 0x00000173, 0x000500C2, 0x00000008,
++    0x00000C30, 0x00000C2C, 0x00000C2F, 0x000500C7, 0x00000008, 0x00000C31, 0x00000C30, 0x00000176,
++    0x000200F9, 0x00000A4C, 0x000200F8, 0x00000A4C, 0x000700F5, 0x00000008, 0x00000D42, 0x00000D44,
++    0x00000A49, 0x00000A75, 0x00000A76, 0x000700F5, 0x00000008, 0x00000D40, 0x00000D1D, 0x00000A49,
++    0x00000C81, 0x00000A76, 0x000700F5, 0x00000008, 0x00000D3E, 0x00000D1B, 0x00000A49, 0x00000C82,
++    0x00000A76, 0x000700F5, 0x00000008, 0x00000D3B, 0x00000D3D, 0x00000A49, 0x00000C83, 0x00000A76,
++    0x000700F5, 0x00000008, 0x00000D38, 0x00000D3A, 0x00000A49, 0x00000C84, 0x00000A76, 0x000700F5,
++    0x00000008, 0x00000D35, 0x00000199, 0x00000A49, 0x00000A78, 0x00000A76, 0x000500B0, 0x000000E3,
++    0x00000A50, 0x00000D35, 0x00000A32, 0x000400F6, 0x00000A79, 0x00000A76, 0x00000000, 0x000400FA,
++    0x00000A50, 0x00000A51, 0x00000A79, 0x000200F8, 0x00000A51, 0x00050084, 0x00000008, 0x00000A53,
++    0x000001B3, 0x00000D16, 0x00050080, 0x00000008, 0x00000A55, 0x00000A53, 0x00000D35, 0x00050041,
++    0x00000009, 0x00000A56, 0x00000927, 0x00000A55, 0x0004003D, 0x00000008, 0x00000A57, 0x00000A56,
++    0x000500C7, 0x00000008, 0x00000A58, 0x00000A57, 0x00000342, 0x00070050, 0x00000020, 0x00000C7C,
++    0x00000D40, 0x00000D3E, 0x00000D3B, 0x00000D38, 0x0003003E, 0x00000931, 0x00000C7C, 0x000500C2,
++    0x00000008, 0x00000C36, 0x00000D42, 0x0000003B, 0x000500C7, 0x00000008, 0x00000C38, 0x00000D42,
++    0x00000110, 0x000500C4, 0x00000008, 0x00000C3C, 0x00000A58, 0x00000C38, 0x00050041, 0x00000009,
++    0x00000C3D, 0x00000931, 0x00000C36, 0x0004003D, 0x00000008, 0x00000C3E, 0x00000C3D, 0x000500C5,
++    0x00000008, 0x00000C3F, 0x00000C3E, 0x00000C3C, 0x0003003E, 0x00000C3D, 0x00000C3F, 0x00050080,
++    0x00000008, 0x00000C43, 0x00000C38, 0x0000001F, 0x000500AC, 0x000000E3, 0x00000C44, 0x00000C43,
++    0x0000011D, 0x000300F7, 0x00000C50, 0x00000000, 0x000400FA, 0x00000C44, 0x00000C45, 0x00000C50,
++    0x000200F8, 0x00000C45, 0x00050080, 0x00000008, 0x00000C47, 0x00000C36, 0x000000E2, 0x00050082,
++    0x00000008, 0x00000C4A, 0x0000011D, 0x00000C38, 0x000500C2, 0x00000008, 0x00000C4B, 0x00000A58,
++    0x00000C4A, 0x00050041, 0x00000009, 0x00000C4C, 0x00000931, 0x00000C47, 0x0004003D, 0x00000008,
++    0x00000C4D, 0x00000C4C, 0x000500C5, 0x00000008, 0x00000C4E, 0x00000C4D, 0x00000C4B, 0x0003003E,
++    0x00000C4C, 0x00000C4E, 0x000200F9, 0x00000C50, 0x000200F8, 0x00000C50, 0x0004003D, 0x00000020,
++    0x00000A5C, 0x00000931, 0x00050080, 0x00000008, 0x00000A5E, 0x00000D42, 0x0000001F, 0x0003003E,
++    0x00000935, 0x00000351, 0x00050041, 0x00000009, 0x00000A62, 0x00000935, 0x00000D35, 0x0004003D,
++    0x00000008, 0x00000A63, 0x00000A62, 0x000500C2, 0x00000008, 0x00000A64, 0x00000C31, 0x00000A63,
++    0x0003003E, 0x00000936, 0x0000034E, 0x00050041, 0x00000009, 0x00000A66, 0x00000936, 0x00000D35,
++    0x0004003D, 0x00000008, 0x00000A67, 0x00000A66, 0x000500C4, 0x00000008, 0x00000A68, 0x000000E2,
++    0x00000A67, 0x00050082, 0x00000008, 0x00000A69, 0x00000A68, 0x000000E2, 0x000500C7, 0x00000008,
++    0x00000A6A, 0x00000A64, 0x00000A69, 0x0003003E, 0x00000937, 0x00000A5C, 0x0003003E, 0x0000093A,
++    0x0000034E, 0x00050041, 0x00000009, 0x00000A6D, 0x0000093A, 0x00000D35, 0x0004003D, 0x00000008,
++    0x00000A6E, 0x00000A6D, 0x000500C2, 0x00000008, 0x00000C55, 0x00000A5E, 0x0000003B, 0x000500C7,
++    0x00000008, 0x00000C57, 0x00000A5E, 0x00000110, 0x000500C4, 0x00000008, 0x00000C5B, 0x00000A6A,
++    0x00000C57, 0x00050041, 0x00000009, 0x00000C5C, 0x00000937, 0x00000C55, 0x0004003D, 0x00000008,
++    0x00000C5D, 0x00000C5C, 0x000500C5, 0x00000008, 0x00000C5E, 0x00000C5D, 0x00000C5B, 0x0003003E,
++    0x00000C5C, 0x00000C5E, 0x00050080, 0x00000008, 0x00000C62, 0x00000C57, 0x00000A6E, 0x000500AC,
++    0x000000E3, 0x00000C63, 0x00000C62, 0x0000011D, 0x000300F7, 0x00000C6F, 0x00000000, 0x000400FA,
++    0x00000C63, 0x00000C64, 0x00000C6F, 0x000200F8, 0x00000C64, 0x00050080, 0x00000008, 0x00000C66,
++    0x00000C55, 0x000000E2, 0x00050082, 0x00000008, 0x00000C69, 0x0000011D, 0x00000C57, 0x000500C2,
++    0x00000008, 0x00000C6A, 0x00000A6A, 0x00000C69, 0x00050041, 0x00000009, 0x00000C6B, 0x00000937,
++    0x00000C66, 0x0004003D, 0x00000008, 0x00000C6C, 0x00000C6B, 0x000500C5, 0x00000008, 0x00000C6D,
++    0x00000C6C, 0x00000C6A, 0x0003003E, 0x00000C6B, 0x00000C6D, 0x000200F9, 0x00000C6F, 0x000200F8,
++    0x00000C6F, 0x0004003D, 0x00000020, 0x00000A70, 0x00000937, 0x00050051, 0x00000008, 0x00000C81,
++    0x00000A70, 0x00000000, 0x00050051, 0x00000008, 0x00000C82, 0x00000A70, 0x00000001, 0x00050051,
++    0x00000008, 0x00000C83, 0x00000A70, 0x00000002, 0x00050051, 0x00000008, 0x00000C84, 0x00000A70,
++    0x00000003, 0x0003003E, 0x0000093C, 0x0000034E, 0x00050041, 0x00000009, 0x00000A72, 0x0000093C,
++    0x00000D35, 0x0004003D, 0x00000008, 0x00000A73, 0x00000A72, 0x00050080, 0x00000008, 0x00000A75,
++    0x00000A5E, 0x00000A73, 0x000200F9, 0x00000A76, 0x000200F8, 0x00000A76, 0x00050080, 0x00000008,
++    0x00000A78, 0x00000D35, 0x00000057, 0x000200F9, 0x00000A4C, 0x000200F8, 0x00000A79, 0x000200F9,
++    0x00000A7A, 0x000200F8, 0x00000A7A, 0x00050080, 0x00000008, 0x00000A7C, 0x00000D16, 0x00000057,
++    0x000200F9, 0x00000A2B, 0x000200F8, 0x00000A7D, 0x000200F9, 0x00000A7E, 0x000200F8, 0x00000A7E,
++    0x000700F5, 0x00000008, 0x00000D19, 0x00000199, 0x00000A7D, 0x00000DC5, 0x00000AD5, 0x000700F5,
++    0x00000008, 0x00000D18, 0x00000199, 0x00000A7D, 0x00000DC4, 0x00000AD5, 0x000700F5, 0x00000008,
++    0x00000D17, 0x00000199, 0x00000A7D, 0x00000AD7, 0x00000AD5, 0x000500B0, 0x000000E3, 0x00000A81,
++    0x00000D17, 0x000001A7, 0x000400F6, 0x00000AD8, 0x00000AD5, 0x00000000, 0x000400FA, 0x00000A81,
++    0x00000A82, 0x00000AD8, 0x000200F8, 0x00000A82, 0x00050051, 0x00000008, 0x00000A84, 0x00000CE1,
++    0x00000003, 0x00050084, 0x00000008, 0x00000A86, 0x000000E6, 0x00000D17, 0x000500C2, 0x00000008,
++    0x00000A87, 0x00000A84, 0x00000A86, 0x000500C7, 0x00000008, 0x00000A88, 0x00000A87, 0x000000FC,
++    0x000500AA, 0x000000E3, 0x00000A8A, 0x00000A88, 0x00000199, 0x000300F7, 0x00000A96, 0x00000000,
++    0x000400FA, 0x00000A8A, 0x00000A8B, 0x00000A8C, 0x000200F8, 0x00000A8B, 0x000200F9, 0x00000A96,
++    0x000200F8, 0x00000A8C, 0x000500AA, 0x000000E3, 0x00000A8E, 0x00000A88, 0x000000E2, 0x000300F7,
++    0x00000A94, 0x00000000, 0x000400FA, 0x00000A8E, 0x00000A8F, 0x00000A90, 0x000200F8, 0x00000A8F,
++    0x000200F9, 0x00000A94, 0x000200F8, 0x00000A90, 0x000500AA, 0x000000E3, 0x00000A92, 0x00000A88,
++    0x000000E6, 0x000600A9, 0x00000008, 0x00000A93, 0x00000A92, 0x000000E2, 0x000000E6, 0x000200F9,
++    0x00000A94, 0x000200F8, 0x00000A94, 0x000700F5, 0x00000008, 0x00000D1E, 0x000000FC, 0x00000A8F,
++    0x00000A93, 0x00000A90, 0x000200F9, 0x00000A96, 0x000200F8, 0x00000A96, 0x000700F5, 0x00000008,
++    0x00000D1F, 0x00000199, 0x00000A8B, 0x00000D1E, 0x00000A94, 0x000300F7, 0x00000A9C, 0x00000000,
++    0x000400FA, 0x00000A11, 0x00000A99, 0x00000A9C, 0x000200F8, 0x00000A99, 0x00050082, 0x00000008,
++    0x00000A9B, 0x000000FC, 0x00000D1F, 0x000200F9, 0x00000A9C, 0x000200F8, 0x00000A9C, 0x000700F5,
++    0x00000008, 0x00000D22, 0x00000D1F, 0x00000A96, 0x00000A9B, 0x00000A99, 0x000200F9, 0x00000A9D,
++    0x000200F8, 0x00000A9D, 0x000700F5, 0x00000006, 0x00000D31, 0x0000019B, 0x00000A9C, 0x00000E1A,
++    0x00000AA1, 0x000700F5, 0x00000008, 0x00000D23, 0x00000199, 0x00000A9C, 0x00000E1B, 0x00000AA1,
++    0x000700F5, 0x00000008, 0x00000D20, 0x00000199, 0x00000A9C, 0x00000AC0, 0x00000AA1, 0x000500B0,
++    0x000000E3, 0x00000AA0, 0x00000D20, 0x0000001F, 0x000400F6, 0x00000AC1, 0x00000AA1, 0x00000000,
++    0x000400FA, 0x00000AA0, 0x00000AA1, 0x00000AC1, 0x000200F8, 0x00000AA1, 0x0003003E, 0x00000948,
++    0x000003A8, 0x00050041, 0x00000009, 0x00000AA4, 0x00000948, 0x00000D20, 0x0004003D, 0x00000008,
++    0x00000AA5, 0x00000AA4, 0x00050082, 0x00000008, 0x00000AA6, 0x000003A7, 0x00000AA5, 0x00050084,
++    0x00000008, 0x00000AA7, 0x000009D3, 0x00000AA6, 0x0003003E, 0x00000949, 0x000003A8, 0x00050041,
++    0x00000009, 0x00000AAA, 0x00000949, 0x00000D20, 0x0004003D, 0x00000008, 0x00000AAB, 0x00000AAA,
++    0x00050084, 0x00000008, 0x00000AAC, 0x000009D6, 0x00000AAB, 0x00050080, 0x00000008, 0x00000AAD,
++    0x00000AA7, 0x00000AAC, 0x00050080, 0x00000008, 0x00000AAE, 0x00000AAD, 0x0000011D, 0x000500C2,
++    0x00000008, 0x00000AAF, 0x00000AAE, 0x000000A2, 0x0004007C, 0x00000006, 0x00000AB0, 0x00000AAF,
++    0x00050041, 0x00000009, 0x00000AB2, 0x00000906, 0x00000D17, 0x0004003D, 0x00000008, 0x00000AB3,
++    0x00000AB2, 0x0004007C, 0x00000006, 0x00000AB4, 0x00000AB3, 0x00050082, 0x00000006, 0x00000AB5,
++    0x00000AB0, 0x00000AB4, 0x0006000C, 0x00000006, 0x00000AB6, 0x00000001, 0x00000005, 0x00000AB5,
++    0x000500B1, 0x000000E3, 0x00000AB9, 0x00000AB6, 0x00000D31, 0x000600A9, 0x00000006, 0x00000E1A,
++    0x00000AB9, 0x00000AB6, 0x00000D31, 0x000600A9, 0x00000008, 0x00000E1B, 0x00000AB9, 0x00000D20,
++    0x00000D23, 0x00050080, 0x00000008, 0x00000AC0, 0x00000D20, 0x00000057, 0x000200F9, 0x00000A9D,
++    0x000200F8, 0x00000AC1, 0x000500C4, 0x00000008, 0x00000AC4, 0x00000D23, 0x0000004D, 0x000500C5,
++    0x00000008, 0x00000AC5, 0x00000D22, 0x00000AC4, 0x000500C7, 0x00000008, 0x00000AC7, 0x00000D17,
++    0x00000213, 0x00050084, 0x00000008, 0x00000AC8, 0x0000001F, 0x00000AC7, 0x000500C4, 0x00000008,
++    0x00000AC9, 0x00000AC5, 0x00000AC8, 0x000500B0, 0x000000E3, 0x00000ACB, 0x00000D17, 0x00000173,
++    0x000300F7, 0x00000AD4, 0x00000000, 0x000400FA, 0x00000ACB, 0x00000ACC, 0x00000AD0, 0x000200F8,
++    0x00000ACC, 0x000500C5, 0x00000008, 0x00000ACF, 0x00000D18, 0x00000AC9, 0x000200F9, 0x00000AD4,
++    0x000200F8, 0x00000AD0, 0x000500C5, 0x00000008, 0x00000AD3, 0x00000D19, 0x00000AC9, 0x000200F9,
++    0x00000AD4, 0x000200F8, 0x00000AD4, 0x000700F5, 0x00000008, 0x00000DC5, 0x00000D19, 0x00000ACC,
++    0x00000AD3, 0x00000AD0, 0x000700F5, 0x00000008, 0x00000DC4, 0x00000ACF, 0x00000ACC, 0x00000D18,
++    0x00000AD0, 0x000200F9, 0x00000AD5, 0x000200F8, 0x00000AD5, 0x00050080, 0x00000008, 0x00000AD7,
++    0x00000D17, 0x00000057, 0x000200F9, 0x00000A7E, 0x000200F8, 0x00000AD8, 0x000400CC, 0x00000008,
++    0x00000ADA, 0x00000D18, 0x000400CC, 0x00000008, 0x00000ADD, 0x00000D19, 0x000500C5, 0x00000008,
++    0x00000AE1, 0x00000D1B, 0x000003E4, 0x00070050, 0x00000018, 0x00000AEB, 0x00000D1D, 0x00000AE1,
++    0x00000ADD, 0x00000ADA, 0x00060041, 0x00000484, 0x000004A3, 0x00000498, 0x000001F6, 0x0000049F,
++    0x0003003E, 0x000004A3, 0x00000AEB, 0x000200F9, 0x000004A5, 0x000200F8, 0x000004A5, 0x000100FD,
++    0x00010038,
 +};
 diff --git a/src/graphics/shaders/vulkan_spirv/texture_load_dxt5a_eac_r11_cs.h b/src/graphics/shaders/vulkan_spirv/texture_load_dxt5a_eac_r11_cs.h
 new file mode 100644
@@ -148388,10 +149475,10 @@ index 00000000..cf96f30b
 +
 +}  // namespace rex::graphics::vulkan::spirv_opt_store
 diff --git a/src/graphics/vulkan/texture_cache.cpp b/src/graphics/vulkan/texture_cache.cpp
-index ecbd940d..86f33076 100644
+index ecbd940d..65358568 100644
 --- a/src/graphics/vulkan/texture_cache.cpp
 +++ b/src/graphics/vulkan/texture_cache.cpp
-@@ -11,32 +11,285 @@
+@@ -11,32 +11,290 @@
  
  #include <algorithm>
  #include <array>
@@ -148456,8 +149543,8 @@ index ecbd940d..86f33076 100644
 +// load, so it can be toggled at any time: images created while it was on keep the storage and transfer source
 +// usage and the unsigned integer view format in their mutable format list, and take the old path while it's off.
 +// wwe2k14 patch (Session 93): transcode counters (file-static: no header layout change).
-+static uint64_t g_transcode_blocks[3] = {};
-+static uint64_t g_transcode_loads[3] = {};
++static uint64_t g_transcode_blocks[4] = {};  // ufc3 patch: [3] = DXT5 -> ASTC
++static uint64_t g_transcode_loads[4] = {};
 +static uint32_t g_transcode_frames = 0;
 +
 +// wwe2k14 patch (Session 93, ASTC / EAC transcode): on a GPU that cannot sample BC1 / BC4 / BC5 (most Mali, some Adreno,
@@ -148494,6 +149581,11 @@ index ecbd940d..86f33076 100644
 +// Session 94: the transparent texels of a 3-colour + transparent BC1 block (c0 <= c1, index 3) kept the colour of ASTC
 +// weight 0 (the darker endpoint), which can darken or tint bilinear filtering of straight-alpha edges; with this switch they take the
 +// colour level nearest the mean of the block's opaque texels (alpha stays exactly 0).
++// ufc3 patch: DXT5 (BC3) as ASTC 4x4 dual plane instead of RGBA8 (a quarter of the memory). Alpha keeps 4 of the 8 BC4
++// levels (cut-out and opaque blocks stay exact); colour within 4 of 255. See TRANSCODE_BC3_ASTC in texture_transcode_cs.glsl.
++REXCVAR_DEFINE_BOOL(vulkan_texture_transcode_dxt5, false, "GPU/Vulkan",
++                    "With vulkan_texture_transcode: also load DXT5 as ASTC 4x4 (dual plane, alpha in 4 levels a block) "
++                    "instead of RGBA8; off keeps RGBA8 (read at startup)");
 +REXCVAR_DEFINE_BOOL(vulkan_texture_transcode_bc1_alpha_fix, false, "GPU/Vulkan",
 +                    "Session 94: with vulkan_texture_transcode, transparent texels of 3-colour BC1 blocks take the colour "
 +                    "nearest the block's mean opaque colour instead of the first endpoint's (alpha stays 0). For alpha-test / "
@@ -148677,7 +149769,7 @@ index ecbd940d..86f33076 100644
  // Generated with `xb buildshaders`.
  namespace shaders {
  #include "../shaders/vulkan_spirv/texture_load_128bpb_cs.h"
-@@ -62,6 +315,13 @@ namespace shaders {
+@@ -62,6 +320,14 @@ namespace shaders {
  #include "../shaders/vulkan_spirv/texture_load_dxt3aas1111_argb4_cs.h"
  #include "../shaders/vulkan_spirv/texture_load_dxt5_rgba8_cs.h"
  #include "../shaders/vulkan_spirv/texture_load_dxt5a_r8_cs.h"
@@ -148688,10 +149780,11 @@ index ecbd940d..86f33076 100644
 +#include "../shaders/vulkan_spirv/texture_load_dxt1_emu_bc3_alphafix_cs.h"  // Session 95 (test only)
 +#include "../shaders/vulkan_spirv/texture_load_dxt1_emu_bc3_cs.h"
 +#include "../shaders/vulkan_spirv/texture_load_dxt5a_eac_r11_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_dxt5_astc4x4_cs.h"  // ufc3 patch
  #include "../shaders/vulkan_spirv/texture_load_gbgr8_rgb8_cs.h"
  #include "../shaders/vulkan_spirv/texture_load_r10g11b11_rgba16_cs.h"
  #include "../shaders/vulkan_spirv/texture_load_r10g11b11_rgba16_scaled_cs.h"
-@@ -95,6 +355,10 @@ namespace shaders {
+@@ -95,6 +361,10 @@ namespace shaders {
  #include "../shaders/vulkan_spirv/texture_load_rgba16_snorm_float_scaled_cs.h"
  #include "../shaders/vulkan_spirv/texture_load_rgba16_unorm_float_cs.h"
  #include "../shaders/vulkan_spirv/texture_load_rgba16_unorm_float_scaled_cs.h"
@@ -148702,7 +149795,7 @@ index ecbd940d..86f33076 100644
  }  // namespace shaders
  
  namespace {
-@@ -433,6 +697,13 @@ const VulkanTextureCache::HostFormatPair VulkanTextureCache::kHostFormatDXT5AUna
+@@ -433,6 +703,13 @@ const VulkanTextureCache::HostFormatPair VulkanTextureCache::kHostFormatDXT5AUna
      false};
  
  VulkanTextureCache::~VulkanTextureCache() {
@@ -148716,7 +149809,7 @@ index ecbd940d..86f33076 100644
    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
    const VkDevice device = vulkan_device->device();
-@@ -486,6 +757,9 @@ VulkanTextureCache::~VulkanTextureCache() {
+@@ -486,6 +763,9 @@ VulkanTextureCache::~VulkanTextureCache() {
    // textures before destroying VMA.
    DestroyAllTextures(true);
  
@@ -148726,7 +149819,7 @@ index ecbd940d..86f33076 100644
    if (vma_allocator_ != VK_NULL_HANDLE) {
      vmaDestroyAllocator(vma_allocator_);
    }
-@@ -526,12 +800,44 @@ void VulkanTextureCache::BeginSubmission(uint64_t new_submission_index) {
+@@ -526,12 +806,44 @@ void VulkanTextureCache::BeginSubmission(uint64_t new_submission_index) {
  }
  
  void VulkanTextureCache::BeginFrame() {
@@ -148751,13 +149844,13 @@ index ecbd940d..86f33076 100644
 +  // wwe2k14 patch (Session 93): transcoded block counters, every 600 frames while anything was transcoded.
 +  if (++g_transcode_frames >= 600) {
 +    g_transcode_frames = 0;
-+    if (g_transcode_blocks[0] || g_transcode_blocks[1] || g_transcode_blocks[2]) {
++    if (g_transcode_blocks[0] || g_transcode_blocks[1] || g_transcode_blocks[2] || g_transcode_blocks[3]) {
 +      REXGPU_INFO(
 +          "[tex][transcode] last 600 frames: blocks DXT1->ASTC {} ({} loads), DXT5A->EAC_R11 {} ({} loads), "
-+          "DXN->EAC_RG11 {} ({} loads)",
++          "DXN->EAC_RG11 {} ({} loads), DXT5->ASTC {} ({} loads)",
 +          g_transcode_blocks[0], g_transcode_loads[0], g_transcode_blocks[1], g_transcode_loads[1],
-+          g_transcode_blocks[2], g_transcode_loads[2]);
-+      for (int i = 0; i < 3; ++i) {
++          g_transcode_blocks[2], g_transcode_loads[2], g_transcode_blocks[3], g_transcode_loads[3]);
++      for (int i = 0; i < 4; ++i) {
 +        g_transcode_blocks[i] = 0;
 +        g_transcode_loads[i] = 0;
 +      }
@@ -148771,7 +149864,7 @@ index ecbd940d..86f33076 100644
    bool unsupported_header_written = false;
    for (uint32_t i = 0; i < 64; ++i) {
      uint32_t unsupported_features = unsupported_format_features_used_[i];
-@@ -550,18 +856,224 @@ void VulkanTextureCache::EndFrame() {
+@@ -550,18 +862,224 @@ void VulkanTextureCache::EndFrame() {
    }
  }
  
@@ -148998,7 +150091,7 @@ index ecbd940d..86f33076 100644
        textures_3d &= ~(uint32_t(1) << index_3d);
        const TextureBinding* binding = GetValidTextureBinding(index_3d);
        if (!binding || binding->key.dimension != xenos::DataDimension::k3D) {
-@@ -575,6 +1087,11 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -575,6 +1093,11 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
        if (texture_signed) {
          texture_signed->GetOrCreate3DAs2DImageView(true, binding->host_swizzle);
        }
@@ -149010,7 +150103,7 @@ index ecbd940d..86f33076 100644
      }
    }
  
-@@ -584,20 +1101,183 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -584,20 +1107,183 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
    VkImageLayout new_layout;
    GetTextureUsageMasks(VulkanTexture::Usage::kGuestShaderSampled, dst_stage_mask, dst_access_mask,
                         new_layout);
@@ -149195,7 +150288,7 @@ index ecbd940d..86f33076 100644
        if (old_usage != VulkanTexture::Usage::kGuestShaderSampled) {
          VkPipelineStageFlags src_stage_mask;
          VkAccessFlags src_access_mask;
-@@ -611,9 +1291,23 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -611,9 +1297,23 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
      }
      VulkanTexture* binding_texture_signed = static_cast<VulkanTexture*>(binding->texture_signed);
      if (binding_texture_signed != nullptr) {
@@ -149219,7 +150312,7 @@ index ecbd940d..86f33076 100644
        if (old_usage != VulkanTexture::Usage::kGuestShaderSampled) {
          VkPipelineStageFlags src_stage_mask;
          VkAccessFlags src_access_mask;
-@@ -626,6 +1320,22 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
+@@ -626,6 +1326,22 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
        }
      }
    }
@@ -149242,7 +150335,7 @@ index ecbd940d..86f33076 100644
  }
  
  VkImageView VulkanTextureCache::GetActiveBindingOrNullImageView(uint32_t fetch_constant_index,
-@@ -673,9 +1383,19 @@ VkImageView VulkanTextureCache::GetActiveBindingOrNullImageView(uint32_t fetch_c
+@@ -673,9 +1389,19 @@ VkImageView VulkanTextureCache::GetActiveBindingOrNullImageView(uint32_t fetch_c
  
  VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
      const VulkanShader::SamplerBinding& binding) const {
@@ -149264,7 +150357,7 @@ index ecbd940d..86f33076 100644
    SamplerParameters parameters;
  
    xenos::ClampMode fetch_clamp_x, fetch_clamp_y, fetch_clamp_z;
-@@ -702,7 +1422,15 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
+@@ -702,7 +1428,15 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
    xenos::TextureFilter mip_filter = binding.mip_filter == xenos::TextureFilter::kUseFetchConst
                                          ? fetch.mip_filter
                                          : binding.mip_filter;
@@ -149281,7 +150374,7 @@ index ecbd940d..86f33076 100644
    xenos::AnisoFilter aniso_filter = binding.aniso_filter == xenos::AnisoFilter::kUseFetchConst
                                          ? fetch.aniso_filter
                                          : binding.aniso_filter;
-@@ -758,7 +1486,253 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
+@@ -758,7 +1492,253 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
    return parameters;
  }
  
@@ -149535,7 +150628,7 @@ index ecbd940d..86f33076 100644
    assert_true(command_processor_.submission_open());
    uint64_t submission_current = command_processor_.GetCurrentSubmission();
  
-@@ -872,6 +1846,10 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
+@@ -872,6 +1852,10 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
                                uint32_t(xenos::AnisoFilter::kMax_1_1)));
    }
    sampler_create_info.minLod = float(parameters.mip_min_level);
@@ -149546,7 +150639,7 @@ index ecbd940d..86f33076 100644
    if (parameters.mip_base_map) {
      assert_false(parameters.mip_linear);
      sampler_create_info.maxLod = sampler_create_info.minLod + 0.25f;
-@@ -986,8 +1964,15 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
+@@ -986,8 +1970,15 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
                                                     uint32_t* width_unscaled_out,
                                                     uint32_t* height_unscaled_out,
                                                     bool* swap_source_needs_rb_swap_out) {
@@ -149564,7 +150657,7 @@ index ecbd940d..86f33076 100644
    TextureKey key;
    BindingInfoFromFetchConstant(fetch, key, nullptr);
    if (!key.is_valid || key.base_page == 0 || key.dimension != xenos::DataDimension::k2DOrStacked) {
-@@ -998,6 +1983,43 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
+@@ -998,6 +1989,43 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
      return VK_NULL_HANDLE;
    }
    uint32_t host_swizzle = GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(key));
@@ -149608,7 +150701,7 @@ index ecbd940d..86f33076 100644
    if (swap_source_needs_rb_swap_out) {
      auto swizzle_component = [](uint32_t swizzle,
                                  uint32_t component_index) -> xenos::XE_GPU_TEXTURE_SWIZZLE {
-@@ -1016,7 +2038,10 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
+@@ -1016,7 +2044,10 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
      return VK_NULL_HANDLE;
    }
    texture->MarkAsUsed();
@@ -149619,7 +150712,7 @@ index ecbd940d..86f33076 100644
    if (old_usage != VulkanTexture::Usage::kSwapSampled) {
      VkPipelineStageFlags src_stage_mask, dst_stage_mask;
      VkAccessFlags src_access_mask, dst_access_mask;
-@@ -1142,6 +2167,61 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+@@ -1142,6 +2173,61 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
      return nullptr;
    }
  
@@ -149681,7 +150774,7 @@ index ecbd940d..86f33076 100644
    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
    const VkDevice device = vulkan_device->device();
-@@ -1178,28 +2258,102 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+@@ -1178,28 +2264,102 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
    image_create_info.queueFamilyIndexCount = 0;
    image_create_info.pQueueFamilyIndices = nullptr;
    image_create_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -149797,7 +150890,7 @@ index ecbd940d..86f33076 100644
  }
  
  bool VulkanTextureCache::EnsureScaledResolveMemoryCommitted(uint32_t start_unscaled,
-@@ -1217,6 +2371,23 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1217,6 +2377,23 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
                                                                 bool load_mips) {
    VulkanTexture& vulkan_texture = static_cast<VulkanTexture&>(texture);
    TextureKey texture_key = vulkan_texture.key();
@@ -149821,7 +150914,7 @@ index ecbd940d..86f33076 100644
  
    // Get the pipeline.
    const HostFormatPair& host_format_pair = GetHostFormatPair(texture_key);
-@@ -1265,6 +2436,70 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1265,6 +2442,70 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
      load_shader_info_float_convert = &GetLoadShaderInfo(load_shader_float_convert);
    }
  
@@ -149892,7 +150985,7 @@ index ecbd940d..86f33076 100644
    // Get the guest layout.
    const texture_util::TextureGuestLayout& guest_layout = vulkan_texture.guest_layout();
    xenos::DataDimension dimension = texture_key.dimension;
-@@ -1364,9 +2599,20 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1364,9 +2605,20 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
          level_host_layout.y_pitch_blocks * level_guest_z_extent_texels;
      host_buffer_size += level_host_layout.slice_size_bytes * array_size;
    }
@@ -149915,7 +151008,7 @@ index ecbd940d..86f33076 100644
    VkBuffer scratch_buffer = scratch_buffer_acquisition.buffer();
    if (scratch_buffer == VK_NULL_HANDLE) {
      return false;
-@@ -1379,6 +2625,20 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1379,6 +2631,20 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
    const VkDevice device = vulkan_device->device();
    VulkanSharedMemory& vulkan_shared_memory = static_cast<VulkanSharedMemory&>(shared_memory());
@@ -149936,7 +151029,7 @@ index ecbd940d..86f33076 100644
    std::array<VkWriteDescriptorSet, 3> write_descriptor_sets;
    uint32_t write_descriptor_set_count = 0;
    VkDescriptorSet descriptor_set_dest = command_processor_.AllocateSingleTransientDescriptor(
-@@ -1412,6 +2672,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1412,6 +2678,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
    uint32_t source_length_alignment = UINT32_C(1) << load_shader_info.source_bpe_log2;
    VkDescriptorSet descriptor_set_source_base = VK_NULL_HANDLE;
    VkDescriptorSet descriptor_set_source_mips = VK_NULL_HANDLE;
@@ -149944,7 +151037,7 @@ index ecbd940d..86f33076 100644
    VkDescriptorBufferInfo write_descriptor_set_source_base_buffer_info;
    VkDescriptorBufferInfo write_descriptor_set_source_mips_buffer_info;
    if (level_first == 0) {
-@@ -1441,6 +2702,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1441,6 +2708,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
      }
      write_descriptor_set_source_base_buffer_info.offset = source_base_start;
      write_descriptor_set_source_base_buffer_info.range = source_base_range;
@@ -149955,7 +151048,7 @@ index ecbd940d..86f33076 100644
      VkWriteDescriptorSet& write_descriptor_set_source_base =
          write_descriptor_sets[write_descriptor_set_count++];
      write_descriptor_set_source_base.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-@@ -1481,6 +2746,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1481,6 +2752,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
      }
      write_descriptor_set_source_mips_buffer_info.offset = source_mips_start;
      write_descriptor_set_source_mips_buffer_info.range = source_mips_range;
@@ -149966,7 +151059,7 @@ index ecbd940d..86f33076 100644
      VkWriteDescriptorSet& write_descriptor_set_source_mips =
          write_descriptor_sets[write_descriptor_set_count++];
      write_descriptor_set_source_mips.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-@@ -1501,13 +2770,31 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1501,13 +2776,31 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
    if (texture_key.scaled_resolve) {
      UseScaledResolveBufferForRead();
    } else {
@@ -149999,7 +151092,7 @@ index ecbd940d..86f33076 100644
    command_processor_.BindExternalComputePipeline(pipeline);
  
    command_buffer.CmdVkBindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, load_pipeline_layout_,
-@@ -1608,12 +2895,26 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1608,12 +2901,26 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
                                            sizeof(load_constants.host_offset),
                                            &load_constants.host_offset);
        }
@@ -150026,7 +151119,7 @@ index ecbd940d..86f33076 100644
  
    if (pipeline_float_convert != VK_NULL_HANDLE) {
      assert_not_null(load_shader_info_float_convert);
-@@ -1715,6 +3016,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1715,6 +3022,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
          load_constants_float_convert.host_offset += level_array_slice_stride_bytes;
        }
      }
@@ -150037,7 +151130,7 @@ index ecbd940d..86f33076 100644
    }
  
    // Submit copying from the copy buffer to the host texture.
-@@ -1725,8 +3030,14 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1725,8 +3036,14 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
        scratch_buffer_acquisition.SetAccessMask(VK_ACCESS_TRANSFER_READ_BIT),
        VK_ACCESS_TRANSFER_READ_BIT);
    vulkan_texture.MarkAsUsed();
@@ -150052,7 +151145,7 @@ index ecbd940d..86f33076 100644
    if (texture_old_usage != VulkanTexture::Usage::kTransferDestination) {
      VkPipelineStageFlags texture_src_stage_mask, texture_dst_stage_mask;
      VkAccessFlags texture_src_access_mask, texture_dst_access_mask;
-@@ -1735,11 +3046,56 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1735,11 +3052,56 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
                           texture_old_layout);
      GetTextureUsageMasks(VulkanTexture::Usage::kTransferDestination, texture_dst_stage_mask,
                           texture_dst_access_mask, texture_new_layout);
@@ -150110,7 +151203,7 @@ index ecbd940d..86f33076 100644
    command_processor_.SubmitBarriers(true);
    VkBufferImageCopy* copy_regions = command_buffer.CmdCopyBufferToImageEmplace(
        scratch_buffer, vulkan_texture.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-@@ -1783,49 +3139,881 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1783,49 +3145,885 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
      copy_region.imageExtent.depth = std::max(depth >> level, UINT32_C(1));
    }
  
@@ -150128,19 +151221,23 @@ index ecbd940d..86f33076 100644
 +    // here with the other reads of copy_regions (before GpuMarkTextureLoad may reallocate the command stream); reported
 +    // every 600 frames by EndFrame. Punch-through BC1 blocks are decided on the GPU: only the offline test counts them.
 +    if (load_shader == kLoadShaderIndexDXT1ToASTC4x4 || load_shader == kLoadShaderIndexDXT5AToEACR11 ||
-+        load_shader == kLoadShaderIndexDXNToEACRG11) {
++        load_shader == kLoadShaderIndexDXNToEACRG11 || load_shader == kLoadShaderIndexDXT5ToASTC4x4) {
 +      g_transcode_blocks[load_shader == kLoadShaderIndexDXT1ToASTC4x4
 +                             ? 0
-+                             : (load_shader == kLoadShaderIndexDXT5AToEACR11 ? 1 : 2)] +=
++                             : (load_shader == kLoadShaderIndexDXT5AToEACR11
++                                    ? 1
++                                    : (load_shader == kLoadShaderIndexDXNToEACRG11 ? 2 : 3))] +=
 +          uint64_t((copy_region.imageExtent.width + 3) / 4) * ((copy_region.imageExtent.height + 3) / 4) *
 +          copy_region.imageExtent.depth * copy_region.imageSubresource.layerCount;
 +    }
 +  }
 +  if (load_shader == kLoadShaderIndexDXT1ToASTC4x4 || load_shader == kLoadShaderIndexDXT5AToEACR11 ||
-+      load_shader == kLoadShaderIndexDXNToEACRG11) {
++      load_shader == kLoadShaderIndexDXNToEACRG11 || load_shader == kLoadShaderIndexDXT5ToASTC4x4) {
 +    ++g_transcode_loads[load_shader == kLoadShaderIndexDXT1ToASTC4x4
 +                            ? 0
-+                            : (load_shader == kLoadShaderIndexDXT5AToEACR11 ? 1 : 2)];
++                            : (load_shader == kLoadShaderIndexDXT5AToEACR11
++                                   ? 1
++                                   : (load_shader == kLoadShaderIndexDXNToEACRG11 ? 2 : 3))];
 +  }
 +  if (texload_marks) {
 +    command_processor_.GpuMarkTextureLoad(VulkanCommandProcessor::TextureLoadMark::kCopy);
@@ -151031,7 +152128,7 @@ index ecbd940d..86f33076 100644
          }
        }
      }
-@@ -1844,6 +4032,12 @@ VulkanTextureCache::VulkanTexture::VulkanTexture(VulkanTextureCache& texture_cac
+@@ -1844,6 +4042,12 @@ VulkanTextureCache::VulkanTexture::VulkanTexture(VulkanTextureCache& texture_cac
  VulkanTextureCache::VulkanTexture::~VulkanTexture() {
    const VulkanTextureCache& vulkan_texture_cache =
        static_cast<const VulkanTextureCache&>(texture_cache());
@@ -151044,7 +152141,7 @@ index ecbd940d..86f33076 100644
    const ui::vulkan::VulkanDevice* const vulkan_device =
        vulkan_texture_cache.command_processor_.GetVulkanDevice();
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
-@@ -1857,9 +4051,245 @@ VulkanTextureCache::VulkanTexture::~VulkanTexture() {
+@@ -1857,9 +4061,245 @@ VulkanTextureCache::VulkanTexture::~VulkanTexture() {
    if (image_view_3d_as_2d_signed_ != VK_NULL_HANDLE) {
      dfn.vkDestroyImageView(device, image_view_3d_as_2d_signed_, nullptr);
    }
@@ -151290,7 +152387,7 @@ index ecbd940d..86f33076 100644
  VkImageView VulkanTextureCache::VulkanTexture::GetView(bool is_signed, uint32_t host_swizzle,
                                                         bool is_array) {
    xenos::DataDimension dimension = key().dimension;
-@@ -2138,6 +4568,7 @@ bool VulkanTextureCache::InitializeScaledResolveBuffer() {
+@@ -2138,6 +4578,7 @@ bool VulkanTextureCache::InitializeScaledResolveBuffer() {
  
    scaled_resolve_last_usage_write_ = false;
    scaled_resolve_last_written_range_ = std::make_pair(uint64_t(0), uint64_t(0));
@@ -151298,7 +152395,7 @@ index ecbd940d..86f33076 100644
    return true;
  }
  
-@@ -2158,6 +4589,7 @@ void VulkanTextureCache::ShutdownScaledResolveBuffer() {
+@@ -2158,6 +4599,7 @@ void VulkanTextureCache::ShutdownScaledResolveBuffer() {
    scaled_resolve_sparse_granularity_log2_ = UINT32_MAX;
    scaled_resolve_last_usage_write_ = false;
    scaled_resolve_last_written_range_ = std::make_pair(uint64_t(0), uint64_t(0));
@@ -151306,7 +152403,7 @@ index ecbd940d..86f33076 100644
  }
  
  bool VulkanTextureCache::GetScaledResolveRange(uint32_t start_unscaled, uint32_t length_unscaled,
-@@ -2278,6 +4710,8 @@ void VulkanTextureCache::UseScaledResolveBufferForRead() {
+@@ -2278,6 +4720,8 @@ void VulkanTextureCache::UseScaledResolveBufferForRead() {
      offset = 0;
      size = VK_WHOLE_SIZE;
      scaled_resolve_last_usage_write_ = false;
@@ -151315,7 +152412,7 @@ index ecbd940d..86f33076 100644
    }
    command_processor_.PushBufferMemoryBarrier(
        scaled_resolve_buffer_, offset, size, src_stage_mask, dst_stage_mask, src_access_mask,
-@@ -2285,6 +4719,98 @@ void VulkanTextureCache::UseScaledResolveBufferForRead() {
+@@ -2285,6 +4729,98 @@ void VulkanTextureCache::UseScaledResolveBufferForRead() {
    scaled_resolve_last_written_range_ = std::make_pair(uint64_t(0), uint64_t(0));
  }
  
@@ -151414,7 +152511,7 @@ index ecbd940d..86f33076 100644
  void VulkanTextureCache::UseScaledResolveBufferForWrite(uint64_t written_start_scaled,
                                                          uint64_t written_length_scaled) {
    if (!scaled_resolve_buffer_) {
-@@ -2296,14 +4822,52 @@ void VulkanTextureCache::UseScaledResolveBufferForWrite(uint64_t written_start_s
+@@ -2296,14 +4832,52 @@ void VulkanTextureCache::UseScaledResolveBufferForWrite(uint64_t written_start_s
    written_length_scaled =
        std::min(written_length_scaled, scaled_resolve_buffer_size_ - written_start_scaled);
  
@@ -151475,7 +152572,7 @@ index ecbd940d..86f33076 100644
    } else if (!scaled_resolve_last_usage_write_) {
      VkPipelineStageFlags src_stage_mask, dst_stage_mask;
      VkAccessFlags src_access_mask, dst_access_mask;
-@@ -2313,11 +4877,18 @@ void VulkanTextureCache::UseScaledResolveBufferForWrite(uint64_t written_start_s
+@@ -2313,11 +4887,18 @@ void VulkanTextureCache::UseScaledResolveBufferForWrite(uint64_t written_start_s
          scaled_resolve_buffer_, 0, VK_WHOLE_SIZE, src_stage_mask, dst_stage_mask, src_access_mask,
          dst_access_mask, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, false);
      scaled_resolve_last_usage_write_ = true;
@@ -151494,7 +152591,7 @@ index ecbd940d..86f33076 100644
  bool VulkanTextureCache::Initialize() {
    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
    const ui::vulkan::VulkanInstance::Functions& ifn = vulkan_device->vulkan_instance()->functions();
-@@ -2462,21 +5033,73 @@ bool VulkanTextureCache::Initialize() {
+@@ -2462,21 +5043,73 @@ bool VulkanTextureCache::Initialize() {
    // decompressed.
    // TODO(Triang3l): S3TC -> 5551 or 4444 as an option.
    // TODO(Triang3l): S3TC -> ETC2 / EAC (a huge research topic).
@@ -151577,19 +152674,31 @@ index ecbd940d..86f33076 100644
      host_format_dxt2_3.format_unsigned.load_shader = kLoadShaderIndexDXT3ToRGBA8;
      host_format_dxt2_3.format_unsigned.format = VK_FORMAT_R8G8B8A8_UNORM;
      host_format_dxt2_3.format_unsigned.block_compressed = false;
-@@ -2484,9 +5107,8 @@ bool VulkanTextureCache::Initialize() {
+@@ -2484,31 +5117,53 @@ bool VulkanTextureCache::Initialize() {
    }
    HostFormatPair& host_format_dxt4_5 = host_formats_[uint32_t(xenos::TextureFormat::k_DXT4_5)];
    assert_true(host_format_dxt4_5.format_unsigned.format == VK_FORMAT_BC3_UNORM_BLOCK);
 -  ifn.vkGetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_BC3_UNORM_BLOCK,
 -                                          &format_properties);
 -  if ((format_properties.optimalTilingFeatures & kLinearFilterFeatures) != kLinearFilterFeatures) {
+-    host_format_dxt4_5.format_unsigned.load_shader = kLoadShaderIndexDXT5ToRGBA8;
+-    host_format_dxt4_5.format_unsigned.format = VK_FORMAT_R8G8B8A8_UNORM;
+-    host_format_dxt4_5.format_unsigned.block_compressed = false;
 +  if (bc_unsupported(VK_FORMAT_BC3_UNORM_BLOCK)) {
-+    log_choice("DXT5", true, nullptr, false, "RGBA8");
-     host_format_dxt4_5.format_unsigned.load_shader = kLoadShaderIndexDXT5ToRGBA8;
-     host_format_dxt4_5.format_unsigned.format = VK_FORMAT_R8G8B8A8_UNORM;
-     host_format_dxt4_5.format_unsigned.block_compressed = false;
-@@ -2494,21 +5116,35 @@ bool VulkanTextureCache::Initialize() {
++    // ufc3 patch: DXT5 -> ASTC 4x4 (dual plane) with vulkan_texture_transcode_dxt5.
++    const bool dxt5_requested = transcode_requested && REXCVAR_GET(vulkan_texture_transcode_dxt5);
++    bool astc_ok = transcode_target_ok(VK_FORMAT_ASTC_4x4_UNORM_BLOCK, dxt5_requested);
++    log_choice("DXT5", true, "ASTC_4x4", astc_ok, "RGBA8", dxt5_requested, "vulkan_texture_transcode_dxt5");
++    if (astc_ok) {
++      host_format_dxt4_5.format_unsigned.load_shader = kLoadShaderIndexDXT5ToASTC4x4;
++      host_format_dxt4_5.format_unsigned.format = VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
++      // block_compressed stays true: the host block is 4x4 like the guest one.
++    } else {
++      host_format_dxt4_5.format_unsigned.load_shader = kLoadShaderIndexDXT5ToRGBA8;
++      host_format_dxt4_5.format_unsigned.format = VK_FORMAT_R8G8B8A8_UNORM;
++      host_format_dxt4_5.format_unsigned.block_compressed = false;
++    }
+     host_formats_[uint32_t(xenos::TextureFormat::k_DXT4_5_AS_16_16_16_16)] = host_format_dxt4_5;
    }
    HostFormatPair& host_format_dxn = host_formats_[uint32_t(xenos::TextureFormat::k_DXN)];
    assert_true(host_format_dxn.format_unsigned.format == VK_FORMAT_BC5_UNORM_BLOCK);
@@ -151637,7 +152746,7 @@ index ecbd940d..86f33076 100644
    }
    // Keep signed format support aligned with D3D12 for texture formats where
    // D3D12 doesn't expose signed sampling paths.
-@@ -2546,16 +5182,31 @@ bool VulkanTextureCache::Initialize() {
+@@ -2546,16 +5201,31 @@ bool VulkanTextureCache::Initialize() {
    // keeping fixed-point precision if the host lacks linear filtering support on
    // UNORM/SNORM variants.
    VkFormatFeatureFlags norm16_required_features = kLinearFilterFeatures;
@@ -151673,7 +152782,7 @@ index ecbd940d..86f33076 100644
      host_format_16.format_signed.load_shader = kLoadShaderIndexR16SNormToFloat;
      host_format_16.format_signed.format = VK_FORMAT_R16_SFLOAT;
    }
-@@ -2566,14 +5217,12 @@ bool VulkanTextureCache::Initialize() {
+@@ -2566,14 +5236,12 @@ bool VulkanTextureCache::Initialize() {
         host_format_16.format_signed.format == VK_FORMAT_R16_SFLOAT);
    HostFormatPair& host_format_16_16 = host_formats_[uint32_t(xenos::TextureFormat::k_16_16)];
    assert_true(host_format_16_16.format_unsigned.format == VK_FORMAT_R16G16_UNORM);
@@ -151690,7 +152799,7 @@ index ecbd940d..86f33076 100644
      host_format_16_16.format_signed.load_shader = kLoadShaderIndexRG16SNormToFloat;
      host_format_16_16.format_signed.format = VK_FORMAT_R16G16_SFLOAT;
    }
-@@ -2585,14 +5234,12 @@ bool VulkanTextureCache::Initialize() {
+@@ -2585,14 +5253,12 @@ bool VulkanTextureCache::Initialize() {
    HostFormatPair& host_format_16_16_16_16 =
        host_formats_[uint32_t(xenos::TextureFormat::k_16_16_16_16)];
    assert_true(host_format_16_16_16_16.format_unsigned.format == VK_FORMAT_R16G16B16A16_UNORM);
@@ -151707,7 +152816,7 @@ index ecbd940d..86f33076 100644
      host_format_16_16_16_16.format_signed.load_shader = kLoadShaderIndexRGBA16SNormToFloat;
      host_format_16_16_16_16.format_signed.format = VK_FORMAT_R16G16B16A16_SFLOAT;
    }
-@@ -2849,6 +5496,21 @@ bool VulkanTextureCache::Initialize() {
+@@ -2849,6 +5515,23 @@ bool VulkanTextureCache::Initialize() {
        std::make_pair(shaders::texture_load_dxt5a_r8_cs, sizeof(shaders::texture_load_dxt5a_r8_cs));
    load_shader_code[kLoadShaderIndexCTX1] =
        std::make_pair(shaders::texture_load_ctx1_cs, sizeof(shaders::texture_load_ctx1_cs));
@@ -151726,10 +152835,12 @@ index ecbd940d..86f33076 100644
 +      shaders::texture_load_dxt5a_eac_r11_cs, sizeof(shaders::texture_load_dxt5a_eac_r11_cs));
 +  load_shader_code[kLoadShaderIndexDXNToEACRG11] = std::make_pair(
 +      shaders::texture_load_dxn_eac_rg11_cs, sizeof(shaders::texture_load_dxn_eac_rg11_cs));
++  load_shader_code[kLoadShaderIndexDXT5ToASTC4x4] = std::make_pair(  // ufc3 patch
++      shaders::texture_load_dxt5_astc4x4_cs, sizeof(shaders::texture_load_dxt5_astc4x4_cs));
    load_shader_code[kLoadShaderIndexDepthUnorm] = std::make_pair(
        shaders::texture_load_depth_unorm_cs, sizeof(shaders::texture_load_depth_unorm_cs));
    load_shader_code[kLoadShaderIndexDepthFloat] = std::make_pair(
-@@ -3167,6 +5829,9 @@ bool VulkanTextureCache::Initialize() {
+@@ -3167,6 +5850,9 @@ bool VulkanTextureCache::Initialize() {
      max_anisotropy_ = xenos::AnisoFilter::kDisabled;
    }
  
@@ -151739,7 +152850,7 @@ index ecbd940d..86f33076 100644
    return true;
  }
  
-@@ -3237,6 +5902,13 @@ void VulkanTextureCache::GetTextureUsageMasks(VulkanTexture::Usage usage,
+@@ -3237,6 +5923,13 @@ void VulkanTextureCache::GetTextureUsageMasks(VulkanTexture::Usage usage,
        access_mask = VK_ACCESS_SHADER_READ_BIT;
        layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
        break;
@@ -151753,7 +152864,7 @@ index ecbd940d..86f33076 100644
    }
  }
  
-@@ -3258,4 +5930,833 @@ xenos::ClampMode VulkanTextureCache::NormalizeClampMode(xenos::ClampMode clamp_m
+@@ -3258,4 +5951,833 @@ xenos::ClampMode VulkanTextureCache::NormalizeClampMode(xenos::ClampMode clamp_m
    return clamp_mode;
  }
  
@@ -164992,12 +166103,6 @@ diff --git a/thirdparty/libmspack b/thirdparty/libmspack
 @@ -1 +1 @@
 -Subproject commit 305907723a4e7ab2018e58040059ffb5e77db837
 +Subproject commit 305907723a4e7ab2018e58040059ffb5e77db837-dirty
-diff --git a/thirdparty/o1heap b/thirdparty/o1heap
---- a/thirdparty/o1heap
-+++ b/thirdparty/o1heap
-@@ -1 +1 @@
--Subproject commit 388a73fd9007300e5130c5fe352d9ce3288b6dde
-+Subproject commit 388a73fd9007300e5130c5fe352d9ce3288b6dde-dirty
 diff --git a/tools/restore_check/build.ps1 b/tools/restore_check/build.ps1
 new file mode 100644
 index 00000000..f092da2a

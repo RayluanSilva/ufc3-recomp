@@ -82,6 +82,8 @@ constexpr Flag kPerfDefaults[] = {
     {"vulkan_upload_hoist", "2"},
     {"vulkan_upload_hoist_merge", "true"},
     {"vulkan_texture_transcode", "true"},
+    {"vulkan_texture_transcode_eac", "true"},  // DXN / DXT5A as EAC: half the memory of RG8 / R8 (slightly lossy)
+    {"vulkan_texture_transcode_dxt5", "true"},  // DXT5 as ASTC 4x4 dual plane: a quarter of RGBA8's memory
     {"vulkan_texture_load_direct", "true"},
     {"vulkan_texture_load_direct_unscaled", "true"},
     {"vulkan_texture_native_storage_small", "true"},

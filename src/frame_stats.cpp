@@ -52,12 +52,17 @@ struct PerfHint {
   using Create = void* (*)(void*, const int32_t*, size_t, int64_t);
   using Report = int (*)(void*, int64_t);
   using Close = void (*)(void*);
+  using UpdateTarget = int (*)(void*, int64_t);
   GetManager get_manager = nullptr;
   Create create = nullptr;
   Report report = nullptr;
   Close close = nullptr;
+  UpdateTarget update_target = nullptr;
   void* manager = nullptr;
   void* session = nullptr;
+  // The frame time the session aims for: follows the presented rate (30 or 60). A fixed 16.7 ms target at 30 fps saw
+  // every 33 ms frame as twice over budget, so the governor kept the CPU at top clocks the whole fight (heat).
+  int64_t target_ns = 16'666'667;
   std::vector<int32_t> tids;
   std::unordered_map<int32_t, uint64_t> last_ticks;
 
@@ -68,6 +73,7 @@ struct PerfHint {
     create = reinterpret_cast<Create>(dlsym(lib, "APerformanceHint_createSession"));
     report = reinterpret_cast<Report>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
     close = reinterpret_cast<Close>(dlsym(lib, "APerformanceHint_closeSession"));
+    update_target = reinterpret_cast<UpdateTarget>(dlsym(lib, "APerformanceHint_updateTargetWorkDuration"));
     if (!get_manager || !create || !report || !close) return false;
     manager = get_manager();
     return manager != nullptr;
@@ -117,7 +123,7 @@ struct PerfHint {
     std::sort(pick.begin(), pick.end());
     if (pick.empty() || pick == tids) return;
     if (session) close(session);
-    session = create(manager, pick.data(), pick.size(), int64_t(16'666'667));
+    session = create(manager, pick.data(), pick.size(), target_ns);
     tids = session ? pick : std::vector<int32_t>{};
     REXLOG_INFO("[ufc3] perf hint: {} busy thread(s){}", pick.size(), session ? "" : " - createSession failed");
   }
@@ -222,6 +228,14 @@ void Run() {
       if (since >= 4.0 || hint.tids.empty()) {
         hint.Repick(since);
         last_pick = now;
+      }
+      // 30 or 60: below 45 presented fps the game is in its 30 fps mode (or a 60 scene running slow, which the 33 ms
+      // target still lets the governor see).
+      const int64_t want_ns = (fps > 0.f && fps < 45.f) ? int64_t(33'333'333) : int64_t(16'666'667);
+      if (want_ns != hint.target_ns) {
+        hint.target_ns = want_ns;
+        if (hint.session && hint.update_target) hint.update_target(hint.session, want_ns);
+        REXLOG_INFO("[ufc3] perf hint: target {:.1f} ms", want_ns / 1e6);
       }
       const uint64_t n = presents - last_presents;
       if (hint.session && n > 0) {

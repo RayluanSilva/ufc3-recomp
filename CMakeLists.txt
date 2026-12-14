@@ -18,6 +18,7 @@ set(UFC3_SOURCES
     src/dlc.cpp
     src/frame_stats.cpp
     src/frame_rate.cpp
+    src/gpu_wait.cpp
     src/render_size.cpp
     src/screen_navi.cpp
     # TRUE NATIVE: the D3D-layer stack ported from wwe2k14-recomp (src/tn/PORT_*.md), off unless ufc3_d3d_owned
