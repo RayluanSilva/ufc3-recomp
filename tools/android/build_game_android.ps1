@@ -22,6 +22,9 @@ if ($Reconfigure -or -not (Test-Path "$build\CMakeCache.txt")) {
         "-DUFC3_PC_REXGLUE=$env:REXGLUE_FORK" *>&1 | Out-File $log -Append
     if ($LASTEXITCODE -ne 0) { "configure falhou ($LASTEXITCODE), log: $log"; Get-Content $log | Select-String 'CMake Error' -Context 0,4 | Select-Object -First 10; exit 1 }
 }
+# Render below 720p: the GPU-size readers of the device go to the real back buffer (see the script).
+python -I "$Root\tools\patch_render_size.py" *>&1 | Tee-Object -FilePath $log -Append
+if ($LASTEXITCODE -ne 0) { "patch_render_size falhou"; exit 1 }
 cmake --build $build --target ufc3 -j $Jobs *>&1 | Out-File $log -Append
 $code = $LASTEXITCODE
 "game android exit: $code  tempo: $([int]((Get-Date) - $t0).TotalSeconds)s  log: $log"
