@@ -75,10 +75,10 @@ try {
 } finally { $zip.Dispose() }
 Run 'zipalign' { & "$BT\zipalign.exe" -f -P 16 4 "$obj\base.apk" "$obj\aligned.apk" }
 if (-not (Test-Path $ks)) {
-    Run 'keytool' { & "$Jdk\bin\keytool.exe" -genkeypair -keystore $ks -storepass android -keypass android -alias ufc3-debug `
+    Run 'keytool' { & "$Jdk\bin\keytool.exe" -genkeypair -keystore $ks -storepass android -keypass android -alias ufc3 `
         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ufc3 debug, O=ufc3-recomp" }
     "chave de debug criada: $ks"
 }
-Run 'apksigner' { & "$BT\apksigner.bat" sign --ks $ks --ks-pass pass:android --ks-key-alias ufc3-debug --out $apk "$obj\aligned.apk" }
+Run 'apksigner' { & "$BT\apksigner.bat" sign --ks $ks --ks-pass pass:android --ks-key-alias ufc3 --out $apk "$obj\aligned.apk" }
 "apk: {0:N1} MB  {1}  versionCode {2}  ({3} s)" -f ((Get-Item $apk).Length / 1MB), $apk, $VersionCode, [int]((Get-Date) - $t0).TotalSeconds
 if ($Install) { & $Adb install -r $apk; exit $LASTEXITCODE }

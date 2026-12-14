@@ -81,6 +81,11 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     // ufc3: per-screen buttons (the launcher's "Botões por tela"; off = always the full set). lastSet for the log.
     private final boolean perScreen;
     private int lastSet = -1;
+    // The LUTA | MENU switch at the top centre: forced = the scheme picked by hand (-1 = the game's screen decides). It lasts until
+    // the game's own scheme changes (the next screen), so a wrong guess can be fixed and the automatic choice comes back by itself.
+    private int forced = -1, autoScheme = -1, switchPointer = -1;
+    private final RectF switchRect = new RectF();
+    private final Paint switchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private boolean shown, active, hold;  // hold: hidden only for the music picker or the menu touch (S114 PADVIS), the virtual pad stays attached (neutral)
     private EditListener editListener;
     // S114 PADVIS: the corner icon (src/touch_padvis.h decides what shows); null in the standalone editor. GameActivity adds it above this view.
@@ -282,6 +287,12 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     // ufc3: the buttons for the screen the game is on (looked at with the 200 ms pass above).
     private void updateSet() {
         int s = perScreen ? screenSet() : TouchPad.SET_FULL;
+        int scheme = s == TouchPad.SET_FIGHT || s == TouchPad.SET_FULL ? s : TouchPad.SET_MENU;  // as TouchPad.setSet maps it
+        if (scheme != autoScheme) {
+            autoScheme = scheme;
+            forced = -1;
+        }
+        if (forced >= 0) s = forced;
         if (s != lastSet) {
             lastSet = s;
             Log.i(TAG, "touch controls: set " + (s >= 0 && s < TouchPad.kSetNames.length ? TouchPad.kSetNames[s] : "?"));
@@ -351,6 +362,57 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         if (portrait) return;
         painter.canvas = canvas;
         pad.draw(painter);
+        if (!standalone && !pad.editing()) drawSwitch(canvas);
+    }
+
+    // ------------------------------------------------------------------ the fight / menu switch
+    // A round button at the top centre (between START and BACK) with a swap icon (two opposite arrows); its fill tells the scheme on
+    // the screen (red = LUTA, blue = MENU). A tap flips to the other scheme.
+    private boolean placeSwitch() {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0 || h > w) return false;
+        float unit = Math.min(h, w / TouchPad.kMinAspect), r = 0.045f * unit, cy = 0.075f * unit;
+        switchRect.set(w / 2f - r, cy - r, w / 2f + r, cy + r);
+        return true;
+    }
+
+    private boolean onSwitch(float x, float y) {
+        if (standalone || pad.editing() || !placeSwitch()) return false;
+        float dx = x - switchRect.centerX(), dy = y - switchRect.centerY(), reach = switchRect.width() * 0.5f * 1.4f;
+        return dx * dx + dy * dy <= reach * reach;
+    }
+
+    private void flipScheme() {
+        forced = pad.set() == TouchPad.SET_FIGHT ? TouchPad.SET_MENU : TouchPad.SET_FIGHT;
+        Log.i(TAG, "touch controls: switch -> " + TouchPad.kSetNames[forced]);
+        updateSet();
+        invalidate();
+    }
+
+    private void drawSwitch(Canvas canvas) {
+        if (!placeSwitch()) return;
+        float cx = switchRect.centerX(), cy = switchRect.centerY(), r = switchRect.width() / 2f;
+        boolean fight = pad.set() == TouchPad.SET_FIGHT, pressed = switchPointer >= 0;
+        int alpha = Math.max(0x50, Math.min(0xFF, opacity * 255 / 100));
+        switchPaint.setStyle(Paint.Style.FILL);
+        switchPaint.setColor((pressed ? alpha : alpha * 0xA0 / 0xFF) << 24 | (fight ? 0xE5533D : 0x3B8EDE));
+        canvas.drawCircle(cx, cy, r, switchPaint);
+        switchPaint.setStyle(Paint.Style.STROKE);
+        switchPaint.setStrokeCap(Paint.Cap.ROUND);
+        switchPaint.setStrokeJoin(Paint.Join.ROUND);
+        switchPaint.setStrokeWidth(r * 0.08f);
+        switchPaint.setColor(alpha << 24 | 0xFFFFFF);
+        canvas.drawCircle(cx, cy, r, switchPaint);
+        // The swap icon: an arrow to the right above, an arrow to the left below.
+        float aw = r * 0.48f, gap = r * 0.22f, head = r * 0.2f;
+        switchPaint.setStrokeWidth(r * 0.11f);
+        float y1 = cy - gap, y2 = cy + gap;
+        canvas.drawLine(cx - aw, y1, cx + aw, y1, switchPaint);
+        canvas.drawLine(cx + aw, y1, cx + aw - head, y1 - head, switchPaint);
+        canvas.drawLine(cx + aw, y1, cx + aw - head, y1 + head, switchPaint);
+        canvas.drawLine(cx + aw, y2, cx - aw, y2, switchPaint);
+        canvas.drawLine(cx - aw, y2, cx - aw + head, y2 - head, switchPaint);
+        canvas.drawLine(cx - aw, y2, cx - aw + head, y2 + head, switchPaint);
     }
 
     @Override
@@ -364,17 +426,34 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int i = e.getActionIndex();
+                if (switchPointer < 0 && onSwitch(e.getX(i), e.getY(i))) {
+                    switchPointer = e.getPointerId(i);  // the switch's finger: never a control's
+                    invalidate();
+                    break;
+                }
                 changed = pad.down(e.getPointerId(i), e.getX(i), e.getY(i));
                 break;
             }
             case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) changed |= pad.move(e.getPointerId(i), e.getX(i), e.getY(i));
+                for (int i = 0; i < e.getPointerCount(); i++) {
+                    if (e.getPointerId(i) == switchPointer) continue;
+                    changed |= pad.move(e.getPointerId(i), e.getX(i), e.getY(i));
+                }
                 break;
             case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP:
-                changed = pad.up(e.getPointerId(e.getActionIndex()));
+            case MotionEvent.ACTION_POINTER_UP: {
+                int i = e.getActionIndex();
+                if (e.getPointerId(i) == switchPointer) {
+                    switchPointer = -1;
+                    if (onSwitch(e.getX(i), e.getY(i))) flipScheme();  // a tap: lifted on the switch
+                    else invalidate();
+                    break;
+                }
+                changed = pad.up(e.getPointerId(i));
                 break;
+            }
             case MotionEvent.ACTION_CANCEL:
+                if (switchPointer >= 0) { switchPointer = -1; invalidate(); }
                 changed = pad.cancel();
                 break;
             default:
