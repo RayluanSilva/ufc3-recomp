@@ -41,7 +41,7 @@ public class GameActivity extends SDLActivity {
     private AlertDialog quitDialog;
     private OnBackInvokedCallback backCallback;
     private ParcelFileDescriptor gameFd;
-    private TextView fpsView;
+    private PerfHud hud;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     // libmain.so (src/frame_stats.cpp): {fps, GPU ms per frame}.
@@ -73,14 +73,8 @@ public class GameActivity extends SDLActivity {
         setRefreshRate(getIntent().getIntExtra(LauncherActivity.EXTRA_REFRESH, 60));
         surfaceRate(getIntent().getIntExtra(LauncherActivity.EXTRA_REFRESH, 60), 0);
         if (getIntent().getBooleanExtra(LauncherActivity.EXTRA_FPS, false) && mLayout != null) {
-            fpsView = new TextView(this);
-            fpsView.setTextColor(Color.WHITE);
-            fpsView.setTextSize(13);
-            fpsView.setShadowLayer(3, 1, 1, Color.BLACK);
-            fpsView.setBackgroundColor(0x66000000);
-            fpsView.setPadding(12, 4, 12, 4);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-            mLayout.addView(fpsView, lp);
+            hud = new PerfHud(this);
+            mLayout.addView(hud.view, hud.layoutParams(this));
             ui.postDelayed(this::updateFps, 1000);
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -111,14 +105,10 @@ public class GameActivity extends SDLActivity {
     }
 
     private void updateFps() {
-        if (fpsView == null) return;
-        try {
-            float[] v = nativeFps();
-            fpsView.setText(v[1] > 0 ? String.format(java.util.Locale.ROOT, "%.0f FPS  GPU %.1f ms", v[0], v[1])
-                                     : String.format(java.util.Locale.ROOT, "%.0f FPS", v[0]));
-        } catch (UnsatisfiedLinkError e) {
-            fpsView.setText("FPS: -");
-        }
+        if (hud == null) return;
+        float[] v;
+        try { v = nativeFps(); } catch (UnsatisfiedLinkError e) { v = null; }
+        hud.update(v);
         ui.postDelayed(this::updateFps, 500);
     }
 

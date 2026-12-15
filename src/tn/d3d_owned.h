@@ -36,6 +36,7 @@
 #include <utility>
 
 REXCVAR_DECLARE(bool, ufc3_d3d_owned);
+REXCVAR_DECLARE(int32_t, ufc3_render_height);
 
 namespace ufc3::d3d_owned {
 
@@ -94,6 +95,26 @@ inline void ApplyGameConstants() {
   SetIfDefault("gpu_owned_stencil_clear_in_pass", "true");
   // ~1k a fight were still lost: the pass kept depth but no defined stencil. A clear of its whole box defines it (and the pass keeps stencil after).
   SetIfDefault("gpu_owned_stencil_clear_adopt", "true");
+  // Shadow maps every other frame (run 020: the 512x512 / 256x256 shadow passes were ~3 ms of a 16 ms GPU frame; the launcher's
+  // "shadows off" is ignored under TRUE NATIVE). The fighters' map shader A4A965C1 also draws their skin damage maps, so only the
+  // shadow-map surfaces (pitch 560 / 280) are halved; a skipped frame's readers keep the previous frame's map.
+  // Create-a-fighter (black head): the 1024x1024 head texture is copied from a pass that starts away from the origin, outside its draws' box
+  // - served from our image instead of dropped (unwritten memory).
+  SetIfDefault("gpu_owned_nonorigin_serve", "true");
+  // ... and its atlas is built in stages: a draw away from the origin of that 2080-wide surface keeps the earlier passes' pixels (black head top,
+  // transparent shorts thighs).
+  SetIfDefault("gpu_owned_atlas_keep", "true");
+  // The safety net for every other case: a colour copy of the pending pass about to be dropped is written into its texture's memory from our
+  // image instead (a texture of unwritten / stale bytes was every one of these glitches: result-screen garbage, the black head).
+  SetIfDefault("gpu_owned_drop_writeback", "true");
+  SetIfDefault("gpu_shadow_half_rate", "true");
+  SetIfDefault("gpu_shadow_half_rate_ps", "A4A965C189287B99");
+  SetIfDefault("gpu_shadow_half_rate_pitches", "560,280");
+  // Dynamic resolution (gpu_native_owned_draw_ratio, frame_stats.cpp's controller): the scene pass it scales is the back buffer's size,
+  // the launcher's render height (render_size.cpp: 848 x 480 at 480p), not 2K14's 1280 x 720.
+  if (const int32_t h = REXCVAR_GET(ufc3_render_height); h >= 144 && h < 720) {
+    SetIfDefault("gpu_native_owned_dres_scene_height", std::to_string(h));
+  }
   // Fight black: draws refused for good (k_16_16_16_16_FLOAT targets, ~80 a frame) held EVERY frame back as "async placeholders" in the typed
   // draw entry, so nothing was presented ("swaps given our image 0"). Refused claims no longer hold the frame.
   SetIfDefault("gpu_owned_refused_no_hold", "true");

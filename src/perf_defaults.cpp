@@ -98,6 +98,9 @@ constexpr Flag kPerfDefaults[] = {
     {"clear_memory_page_state", "false"},
     // Fewer mprotect calls for the ~390 write watches a frame (joined runs; never a lost invalidation).
     {"gpu_protect_batch", "true"},
+    // The fight's vertex ring (a 3 MB block rewritten ~20 pages a frame, run 022): a region that takes many write faults over many pages
+    // goes unwatched (hashed at each request) - no access violation and VirtualProtect pair per write.
+    {"gpu_hot_regions", "512"},
     // Loads that rewrite the whole image (~11 a frame) start from the undefined layout: no preserve of old contents.
     {"vulkan_texture_load_discard_old", "true"},
 };

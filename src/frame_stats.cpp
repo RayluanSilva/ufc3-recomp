@@ -35,6 +35,19 @@
 REXCVAR_DEFINE_BOOL(ufc3_fps_stats, false, "UFC3", "Measure the GPU time per frame too (FPS overlay)");
 REXCVAR_DEFINE_INT32(ufc3_io_priority, -10, "UFC3", "Android: nice value for the game's disc reader thread (0 = leave it)");
 REXCVAR_DEFINE_BOOL(ufc3_perf_hint, true, "UFC3", "Android: ADPF performance hint for the busiest game threads");
+REXCVAR_DEFINE_INT32(ufc3_perf_hint_work_pct, 130, "UFC3",
+                     "Android ADPF: on-time frames report the busiest hinted thread's CPU time per frame times this percent (the work, "
+                     "not the frame interval: at a locked 30 fps the interval always equals the target, so the governor never lowered "
+                     "the clocks). A late frame reports its interval. 0 = always the interval (the old report)")
+    .range(0, 400);
+REXCVAR_DEFINE_BOOL(ufc3_dynamic_res, false, "UFC3",
+                    "Dynamic resolution (TRUE NATIVE): the fight scene is drawn smaller while the GPU is near its frame budget, back to "
+                    "full when it is light (sets gpu_native_owned_draw_ratio once a second)");
+REXCVAR_DEFINE_INT32(ufc3_dynamic_res_high_pct, 80, "UFC3", "Dynamic resolution: GPU time above this percent of the frame budget lowers the ratio")
+    .range(10, 100);
+REXCVAR_DEFINE_INT32(ufc3_dynamic_res_low_pct, 60, "UFC3", "Dynamic resolution: GPU time below this percent for 3 s raises the ratio")
+    .range(5, 95);
+REXCVAR_DEFINE_INT32(ufc3_dynamic_res_min, 75, "UFC3", "Dynamic resolution: lowest scene size, percent of each side").range(50, 100);
 REXCVAR_DEFINE_STRING(ufc3_driver_trial, "", "UFC3", "Trial file removed after 600 presented frames");
 REXCVAR_DEFINE_STRING(ufc3_live_flags, "", "UFC3", "Diagnosis: name=value file re-applied whenever it changes");
 
@@ -102,6 +115,31 @@ struct PerfHint {
     }
     closedir(d);
     return out;
+  }
+
+  // CPU seconds the busiest hinted thread used since the last call (only the hinted threads' stat files are read).
+  std::unordered_map<int32_t, uint64_t> work_ticks;
+  double BusiestThreadSeconds() {
+    const double hz = double(sysconf(_SC_CLK_TCK));
+    double best = 0.0;
+    std::unordered_map<int32_t, uint64_t> now;
+    for (int32_t tid : tids) {
+      char path[64], buf[512];
+      snprintf(path, sizeof(path), "/proc/self/task/%d/stat", tid);
+      FILE* f = fopen(path, "r");
+      if (!f) continue;
+      size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+      fclose(f);
+      buf[n] = 0;
+      const char* p = strrchr(buf, ')');
+      unsigned long long ut = 0, st = 0;
+      if (!p || sscanf(p + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &ut, &st) != 2) continue;
+      now[tid] = ut + st;
+      auto it = work_ticks.find(tid);
+      if (it != work_ticks.end() && ut + st >= it->second) best = std::max(best, double(ut + st - it->second) / hz);
+    }
+    work_ticks = std::move(now);
+    return best;
   }
 
   // Every few seconds: the threads that used at least a quarter of a core since the last pick (at most 8).
@@ -198,6 +236,15 @@ void Run() {
   std::vector<int> io_raised;
 #endif
   int slot = 0;
+  // (The ratio only acts under TRUE NATIVE, the owned scene pass; elsewhere the flag is absent or inert.)
+  // (The GPU library registers the flag when it loads: looked up at each sample until it is there.)
+  const bool dres_wanted = REXCVAR_GET(ufc3_dynamic_res);
+  bool dres_on = false;
+  if (dres_wanted) ev.measure_gpu.store(true, std::memory_order_relaxed);
+  double dres_ratio = 1.0;
+  float dres_gpu_sum = 0.f;
+  int dres_samples = 0, dres_light = 0;
+  auto last_dres = start;
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     const auto now = clock::now();
@@ -223,6 +270,43 @@ void Run() {
               fps > 0 ? 1000.f / fps : 0.f, ev.present_gap_us.load(std::memory_order_relaxed) / 1000.f, gpu_ms);
       fflush(csv);
     }
+    // Dynamic resolution: once a second, the scene pass's draw ratio from the GPU time against the frame budget.
+    if (dres_wanted && !dres_on && rex::cvar::GetFlagInfo("gpu_native_owned_draw_ratio")) {
+      dres_on = true;
+      last_dres = now;
+      REXLOG_INFO("[ufc3][dres] dynamic resolution on: down above {}% of the frame budget, up below {}%, never below {}%",
+                  REXCVAR_GET(ufc3_dynamic_res_high_pct), REXCVAR_GET(ufc3_dynamic_res_low_pct), REXCVAR_GET(ufc3_dynamic_res_min));
+    }
+    if (dres_on) {
+      dres_gpu_sum += gpu_ms;
+      ++dres_samples;
+      if (now - last_dres >= std::chrono::seconds(1)) {
+        last_dres = now;
+        const float avg = dres_gpu_sum / float(dres_samples);
+        dres_gpu_sum = 0.f;
+        dres_samples = 0;
+        const float budget = (fps > 0.f && fps < 45.f) ? 33.333f : 16.667f;
+        const float load = avg / budget * 100.f;
+        const double min_ratio = std::clamp(REXCVAR_GET(ufc3_dynamic_res_min) / 100.0, 0.5, 1.0);
+        double next = dres_ratio;
+        if (avg > 0.f && load > float(REXCVAR_GET(ufc3_dynamic_res_high_pct))) {
+          next = std::max(min_ratio, dres_ratio - 0.05);  // heavy: down at once
+          dres_light = 0;
+        } else if (avg > 0.f && load < float(REXCVAR_GET(ufc3_dynamic_res_low_pct))) {
+          if (++dres_light >= 3) {  // light for 3 s: up one step
+            next = std::min(1.0, dres_ratio + 0.05);
+            dres_light = 0;
+          }
+        } else {
+          dres_light = 0;
+        }
+        if (next != dres_ratio) {
+          dres_ratio = next;
+          rex::cvar::SetFlagByName("gpu_native_owned_draw_ratio", std::to_string(dres_ratio));
+          REXLOG_INFO("[ufc3][dres] ratio {:.2f} (GPU {:.1f} ms of {:.1f}, {:.0f} fps)", dres_ratio, avg, budget, fps);
+        }
+      }
+    }
 #if defined(__ANDROID__)
     if (hint_on) {
       const double since = std::chrono::duration<double>(now - last_pick).count();
@@ -239,9 +323,20 @@ void Run() {
         REXLOG_INFO("[ufc3] perf hint: target {:.1f} ms", want_ns / 1e6);
       }
       const uint64_t n = presents - last_presents;
+      const double busiest_s = hint.session ? hint.BusiestThreadSeconds() : 0.0;  // (read every sample: the delta spans one)
       if (hint.session && n > 0) {
         const double sample = std::chrono::duration<double>(now - last_sample).count();
-        hint.report(hint.session, int64_t(sample / double(n) * 1e9));
+        const int64_t interval_ns = int64_t(sample / double(n) * 1e9);
+        int64_t actual_ns = interval_ns;
+        // On time (not past the target by more than 5%): the work, so a light frame lets the clocks come down. The clock
+        // tick is 10 ms, so the busiest thread's time is coarse over one 250 ms sample; the margin covers it and the hand-off
+        // between threads. Late: the interval, so the governor sees the miss as before.
+        const int32_t pct = REXCVAR_GET(ufc3_perf_hint_work_pct);
+        if (pct > 0 && interval_ns <= hint.target_ns + hint.target_ns / 20) {
+          const int64_t work_ns = int64_t(busiest_s / double(n) * 1e9 * pct / 100.0);
+          actual_ns = std::min(interval_ns, std::max<int64_t>(work_ns, 1'000'000));
+        }
+        hint.report(hint.session, actual_ns);
       }
     }
 #endif

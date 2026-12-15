@@ -1,6 +1,7 @@
 package com.recomp.ufc3;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -14,6 +15,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.util.Log;
@@ -33,6 +35,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.nio.channels.FileChannel;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -69,6 +74,7 @@ public class LauncherActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean busy;
     private int confirmSnapshot = -1;
+    private boolean askedUsbIso;
 
     // ---------------------------------------------------------------- folders
     File files() { File f = getExternalFilesDir(null); return f != null ? f : getFilesDir(); }
@@ -119,6 +125,17 @@ public class LauncherActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshStatus();
+        if (!askedUsbIso && !busy && gameIso() != null && !extracted()) {
+            askedUsbIso = true;
+            File iso = gameIso();
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Extrair " + iso.getName() + "?")
+                    .setMessage("O launcher extrai a imagem de disco para a pasta do jogo (o mesmo formato da pasta extraída, com o default.xex e a pasta DAT). "
+                            + "Precisa de espaço livre do tamanho do jogo (~7 GB). Depois você pode apagar o .iso.")
+                    .setPositiveButton("EXTRAIR", (d, w) -> extractUsbIso(iso))
+                    .setNegativeButton("Agora não", null)
+                    .show();
+        }
     }
 
     // ---------------------------------------------------------------- UI frame
@@ -216,6 +233,7 @@ public class LauncherActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- ARQUIVOS DO JOGO
+    boolean extracted() { return new File(gameDir(), "default.xex").isFile(); }
     boolean gameReady() { return gameUri() != null || gameIso() != null || new File(gameDir(), "default.xex").isFile(); }
     String gameUri() { return prefs.getString("game_uri", null); }
     File gameIso() {
@@ -227,9 +245,9 @@ public class LauncherActivity extends Activity {
     private void refreshStatus() {
         if (status == null) return;
         String s;
-        if (gameUri() != null) s = "Arquivos do jogo: " + prefs.getString("game_name", "arquivo escolhido");
+        if (extracted()) s = "Arquivos do jogo: pasta extraída";
+        else if (gameUri() != null) s = "Arquivos do jogo: " + prefs.getString("game_name", "arquivo escolhido");
         else if (gameIso() != null) s = "Arquivos do jogo: " + gameIso().getName() + " (USB)";
-        else if (new File(gameDir(), "default.xex").isFile()) s = "Arquivos do jogo: pasta copiada pelo USB";
         else s = "Escolha os arquivos do jogo para jogar";
         int dlc = dlcPacks().size() - offSet().size();
         if (prefs.getBoolean("dlc", true) && dlc > 0) s += "  ·  DLC: " + dlc + " pacote(s)";
@@ -239,18 +257,25 @@ public class LauncherActivity extends Activity {
     private void pageGame() {
         section("SEU JOGO");
         String state;
-        if (gameUri() != null) state = "Pronto: " + prefs.getString("game_name", "arquivo") + "\nO arquivo que você escolheu. O app mantém a permissão para lê-lo.";
+        if (extracted()) state = "Pronto: pasta do jogo extraída\nEm " + gameDir().getAbsolutePath();
+        else if (gameUri() != null) state = "Pronto: " + prefs.getString("game_name", "arquivo") + "\nO arquivo que você escolheu. O app mantém a permissão para lê-lo.";
         else if (gameIso() != null) state = "Pronto: " + gameIso().getName() + "\nImagem de disco (.iso) da pasta do USB (abaixo).";
-        else if (new File(gameDir(), "default.xex").isFile()) state = "Pronto: pasta do jogo extraída\nDa pasta do USB (abaixo).";
         else state = "Nenhum arquivo do jogo ainda";
         card(state);
-        note("O seu próprio UFC Undisputed 3 de Xbox 360 (o disco, sem atualização), como imagem de disco (.iso) ou a pasta extraída (com o default.xex e a pasta DAT). Nada do jogo vem com o app.");
+        note("O seu próprio UFC Undisputed 3 de Xbox 360 (o disco, sem atualização), como imagem de disco (.iso) ou a pasta extraída (com o default.xex e a pasta DAT). Nada do jogo vem com o app.\n"
+                + "Um .iso escolhido aqui (XISO ou a imagem completa do disco) é extraído pelo próprio launcher para a pasta do jogo.");
         Button pick = button("ESCOLHER ARQUIVO DO JOGO (.ISO)", false);
         pick.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
             startActivityForResult(i, REQ_GAME);
         });
         page.addView(pick, lp());
+        if (gameIso() != null && !extracted()) {
+            File iso = gameIso();
+            Button ex = button("EXTRAIR " + iso.getName().toUpperCase(Locale.ROOT), false);
+            ex.setOnClickListener(v -> extractUsbIso(iso));
+            page.addView(ex, lp());
+        }
         if (gameUri() != null) {
             Button forget = button("ESQUECER O ARQUIVO ESCOLHIDO", false);
             forget.setOnClickListener(v -> {
@@ -299,6 +324,8 @@ public class LauncherActivity extends Activity {
         toggle("Resolve nativo (experimental)", "As cópias da imagem renderizada para texturas (reflexos, telões, efeitos) "
                 + "saem direto da imagem da GPU para a textura, numa passada só, sem a cópia intermediária e sem recarregar a textura. "
                 + "Menos trabalho para a GPU. Primeira versão: se alguma textura ficar errada, desligue.", "native_resolve", false);
+        toggle("Resolução dinâmica", "Com o TRUE NATIVE: quando a GPU passa de 80% do tempo do quadro, a luta é desenhada um pouco menor (até 75% de cada lado) "
+                + "e volta ao tamanho cheio quando a GPU folga. Segura o fps e a temperatura nas cenas pesadas.", "dynamic_res", true);
         section("FILTRO DE TEXTURAS");
         choice("Filtro de texturas", "Padrão = o do próprio jogo. 8x e 16x deixam o octógono e o chão mais nítidos de longe.",
                 "texture_filter", new String[] {"Padrão", "8x", "16x"}, new String[] {"-1", "4", "5"}, "-1");
@@ -309,7 +336,7 @@ public class LauncherActivity extends Activity {
         section("DESEMPENHO");
         toggle("Ajustes de desempenho", "As otimizações de GPU e de envio de quadros do port do WWE 2K15 (as que não dependem do jogo). Desligue só para testar.", "perf_defaults", true);
         toggle("Dica de desempenho para a CPU", "Avisa o Android (ADPF) quais threads do jogo são pesadas e a meta de fps (30 ou 60, a que o jogo está usando), para ele subir o clock na hora certa.", "perf_hint", true);
-        toggle("Mostrar FPS na tela", "Quadros por segundo e tempo da GPU no canto da tela, durante o jogo.", "fps_overlay", false);
+        toggle("Mostrar FPS na tela", "Barra no topo, ao centro: FPS, uso da CPU e da GPU (%) e a RAM usada pelo jogo, durante o jogo.", "fps_overlay", false);
         toggle("Registro de desempenho (CSV)", "Grava FPS e tempo de quadro a cada segundo em Android/data/com.recomp.ufc3/files/logs/perf.csv.", "perf_csv", false);
         section("DRIVER DE VÍDEO");
         driverOptions();
@@ -317,7 +344,6 @@ public class LauncherActivity extends Activity {
         toggle("Abrir direto no jogo", "O app abre o jogo sem passar por esta tela. No jogo, Voltar → \"Voltar para o launcher\" traz você de volta.", "auto_start", false);
         section("AINDA NÃO DISPONÍVEL NO UFC 3");
         note("Do launcher do 2K15 ainda faltam, porque dependem de endereços do próprio jogo que precisam ser achados no UFC 3:\n"
-                + "• Resolução dinâmica\n"
                 + "• Profundidade de campo e densidade da plateia\n"
                 + "• Controles por tela (botões com o nome da ação em cada tela)\n"
                 + "• Drivers de vídeo embutidos no app (importe um .zip de driver acima: Turnip / AdrenoTools)");
@@ -474,7 +500,8 @@ public class LauncherActivity extends Activity {
         if (busy) { toast("Espere a cópia terminar"); return; }
         List<String> args = new ArrayList<>();
         String uri = gameUri();
-        if (uri != null) args.add("--game_data_root=@GAME_FD@");
+        if (extracted()) args.add("--game_data_root=" + gameDir().getAbsolutePath());
+        else if (uri != null) args.add("--game_data_root=@GAME_FD@");
         else if (gameIso() != null) args.add("--game_data_root=" + gameIso().getAbsolutePath());
         else args.add("--game_data_root=" + gameDir().getAbsolutePath());
         String res = prefs.getString("resolution", "1");
@@ -489,6 +516,7 @@ public class LauncherActivity extends Activity {
         args.add("--ufc3_fps=" + prefs.getString("game_fps", "60"));
         if (prefs.getString("shadows", "off").equals("off")) args.add("--ufc3_shadows=false");
         if (prefs.getBoolean("true_native", true)) args.add("--ufc3_true_native=true");
+        if (prefs.getBoolean("dynamic_res", true)) args.add("--ufc3_dynamic_res=true");
         if (prefs.getBoolean("native_resolve", false)) args.add("--vulkan_native_resolve=2");
         if (!prefs.getBoolean("perf_hint", true)) args.add("--ufc3_perf_hint=false");
         boolean fps = prefs.getBoolean("fps_overlay", false);
@@ -563,9 +591,13 @@ public class LauncherActivity extends Activity {
             }
             String name = displayName(u);
             prefs.edit().putString("game_uri", u.toString()).putString("game_name", name).apply();
-            if (!name.toLowerCase(Locale.ROOT).endsWith(".iso")) toast(name + " não parece um .iso; o jogo vai tentar abri-lo assim mesmo.");
             showPage(0);
             refreshStatus();
+            extractIso(name, () -> getContentResolver().openFileDescriptor(u, "r"), () -> {
+                // the folder is used from now on: the chosen file is no longer needed
+                try { getContentResolver().releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
+                prefs.edit().remove("game_uri").remove("game_name").apply();
+            });
         } else if (req == REQ_DLC) {
             List<Uri> uris = new ArrayList<>();
             if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
@@ -674,6 +706,89 @@ public class LauncherActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- background jobs
+    // ---------------------------------------------------------------- .iso -> pasta do jogo (IsoExtract)
+    interface FdSource { ParcelFileDescriptor open() throws Exception; }
+
+    private void extractUsbIso(File iso) {
+        extractIso(iso.getName(), () -> ParcelFileDescriptor.open(iso, ParcelFileDescriptor.MODE_READ_ONLY), () -> ui.post(() ->
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("Apagar " + iso.getName() + "?")
+                        .setMessage("O jogo já está extraído e roda da pasta. O .iso não é mais necessário e ocupa "
+                                + String.format(Locale.ROOT, "%.1f GB", iso.length() / 1073741824.0) + ".")
+                        .setPositiveButton("APAGAR", (d, w) -> { iso.delete(); showPage(0); refreshStatus(); })
+                        .setNegativeButton("Manter", null)
+                        .show()));
+    }
+
+    // Reads the image's Xbox 360 file system and writes the files into game/ (default.xex, DAT/...). Not an Xbox image:
+    // left as it was (the game opens the file itself, as before). onDone runs on the worker after a full extraction.
+    private void extractIso(String name, FdSource src, Runnable onDone) {
+        if (busy) { toast("Espere a cópia anterior terminar"); return; }
+        busy = true;
+        AtomicBoolean cancel = new AtomicBoolean();
+        TextView msg = text("Lendo " + name + "...", 14, TEXT);
+        msg.setPadding(dp(20), dp(12), dp(20), dp(4));
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(msg);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+        bl.setMargins(dp(20), dp(4), dp(20), dp(12));
+        box.addView(bar, bl);
+        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Extraindo o jogo").setView(box).setCancelable(false)
+                .setNegativeButton("CANCELAR", null).create();
+        dlg.show();
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { cancel.set(true); msg.setText("Cancelando..."); });
+        worker.execute(() -> {
+            String result;
+            long[] lastUi = {0};
+            try (ParcelFileDescriptor pfd = src.open(); FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                 FileChannel ch = in.getChannel()) {
+                IsoExtract iso = new IsoExtract(ch);
+                if (!iso.open()) {
+                    result = name + " não é uma imagem de Xbox 360 reconhecida; o jogo vai tentar abri-lo assim mesmo.";
+                } else if (!iso.has("default.xex")) {
+                    result = name + " não tem o default.xex: não parece ser o disco do jogo.";
+                } else {
+                    long total = iso.totalBytes(), free = gameDir().getUsableSpace();
+                    if (free < total + (200L << 20))
+                        throw new java.io.IOException(String.format(Locale.ROOT, "espaço insuficiente: precisa de %.1f GB, livre %.1f GB",
+                                total / 1073741824.0, free / 1073741824.0));
+                    iso.extractTo(gameDir(), (done, all, file) -> {
+                        long now = System.nanoTime();
+                        if (now - lastUi[0] < 250_000_000L && done < all) return;
+                        lastUi[0] = now;
+                        ui.post(() -> {
+                            if (cancel.get()) return;
+                            bar.setProgress(all > 0 ? (int) (done * 1000 / all) : 0);
+                            msg.setText(String.format(Locale.ROOT, "%d%%  (%.1f de %.1f GB)\n%s", all > 0 ? done * 100 / all : 0,
+                                    done / 1073741824.0, all / 1073741824.0, file));
+                        });
+                    }, cancel);
+                    if (onDone != null) onDone.run();
+                    result = "Jogo extraído: " + iso.fileCount() + " arquivos";
+                }
+            } catch (IsoExtract.Cancelled e) {
+                IsoExtract.deleteTree(new File(gameDir(), ".extracting"));
+                result = "Extração cancelada";
+            } catch (Exception e) {
+                Log.e(TAG, "extracao falhou", e);
+                IsoExtract.deleteTree(new File(gameDir(), ".extracting"));
+                result = "Falhou: " + e.getMessage();
+            }
+            final String m = result;
+            ui.post(() -> {
+                busy = false;
+                dlg.dismiss();
+                toast(m);
+                showPage(0);
+                refreshStatus();
+            });
+        });
+    }
+
     interface Job { String run() throws Exception; }
 
     private void runJob(String what, Job job, Runnable after) {
