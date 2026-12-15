@@ -168,8 +168,14 @@ inline constexpr uint32_t kArgBytes = 4096;  // [0, 4096): the stride argument; 
 inline constexpr uint32_t kScratchBytes = 256u << 10;  // = the largest microcode either path accepts
 inline constexpr uint32_t kBumpLimit = kRegionBytes;
 inline uint32_t g_scratch = 0;  // guest virtual; 0 = not taken yet (guarded by g_region_mutex)
+// 2026-12-15: the picture broke for good in the second / third fight. The copies were keyed by the shader OBJECT address, every
+// load puts the same shaders at new addresses, and the append-only 4 MB filled: every later bind handed its draw to the original
+// writer, which TRUE NATIVE cannot show. Now a copy is kept once per CONTENT (g_by_content: a reloaded shader costs no bytes), and a
+// full block takes another block instead of failing. Published copies never move and are never overwritten.
 struct Region {
-  uint32_t virt = 0, used = kArgBytes;
+  uint32_t virt = 0;                  // the first block: the stride argument lives at its start
+  uint32_t block = 0, used = kArgBytes;  // the block being filled
+  uint32_t blocks = 0;
   bool failed = false;
 };
 inline Region g_region;
@@ -183,7 +189,8 @@ inline bool EnsureRegion() {
   uint32_t address = 0;
   if (heap && heap->Alloc(kRegionBytes, 0x10000, rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
                           rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false, &address)) {
-    g_region.virt = address;
+    g_region.virt = g_region.block = address;
+    g_region.blocks = 1;
     REXLOG_INFO("[d3d][mem] shader-bind region: {} bytes at guest virtual {:08X}; taken from the game's physical pool: 0 bytes "
                 "(patched microcode reaches the SDK as an IM_LOAD address with bit 31 set = guest virtual)",
                 kRegionBytes, address);
@@ -194,12 +201,33 @@ inline bool EnsureRegion() {
   return false;
 }
 
+// Room for `bytes` (<= 256 KB) in the current block, or in a new one. Returns the guest virtual address, 0 = no guest memory left.
+// The bytes are not taken until `used` is moved past them. Call under g_region_mutex.
+inline uint32_t RegionRoom(uint32_t bytes) {
+  uint32_t at = (g_region.used + 15u) & ~15u;
+  if (at + bytes > kBumpLimit) {
+    rex::memory::BaseHeap* heap = REX_KERNEL_MEMORY()->LookupHeapByType(false, 0x10000);
+    uint32_t address = 0;
+    if (!heap || !heap->Alloc(kRegionBytes, 0x10000, rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
+                              rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false, &address)) {
+      return 0;
+    }
+    g_region.block = address;
+    g_region.used = at = 0;
+    ++g_region.blocks;
+    REXLOG_INFO("[d3d][mem] shader-bind region: block {} taken ({} bytes at guest virtual {:08X})", g_region.blocks, kRegionBytes, address);
+  }
+  return g_region.block + at;
+}
+
 struct PatchedCopy {
   uint32_t virt = 0;      // guest virtual address (the A view)
   uint32_t physical = 0;  // what an IM_LOAD takes
   uint32_t dwords = 0;
 };
 inline std::map<std::string, PatchedCopy> g_copies;
+inline std::unordered_multimap<uint64_t, PatchedCopy> g_by_content;  // the finished microcode's hash -> the one copy of it
+inline std::atomic<uint64_t> g_stat_shared{0};
 inline std::atomic<uint64_t> g_stat_copies{0}, g_stat_reused{0}, g_stat_verify_same{0}, g_stat_verify_diff{0}, g_stat_verify_na{0};
 
 // The vertex-shader variant record (listing 0x82CBE210 / 0x82CBE418: [vs + 8 (variant + 112)] is the record's offset).
@@ -220,6 +248,27 @@ inline uint64_t Hash64(const uint8_t* p, size_t n) {
   h = (h ^ tail) * 0xC4CEB9FE1A85EC53ull;
   h ^= h >> 29;
   return h;
+}
+
+// The finished microcode at `c.virt` (not published yet): an equal copy made before is used instead and these bytes stay free, else
+// they are taken. Call under g_region_mutex.
+inline void ShareOrTake(const uint8_t* base, PatchedCopy& c) {
+  const uint32_t bytes = c.dwords << 2;
+  const uint8_t* mine = Host(base, c.virt);
+  const uint64_t hash = Hash64(mine, bytes);
+  for (auto [it, end] = g_by_content.equal_range(hash); it != end; ++it) {
+    if (it->second.dwords == c.dwords && std::memcmp(Host(base, it->second.virt), mine, bytes) == 0) {
+      c = it->second;
+      g_stat_shared.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+  }
+  g_region.used = c.virt - g_region.block + bytes;
+  g_by_content.emplace(hash, c);
+  if (const size_t n = g_by_content.size(); n % 512 == 0) {
+    REXLOG_INFO("[d3d][mem] shader-bind region: {} distinct copies, {} bytes of block {}; {} loads shared a copy", n, g_region.used,
+                g_region.blocks, g_stat_shared.load(std::memory_order_relaxed));
+  }
 }
 
 // The private copy of variant 0's microcode: PATCHED for (declaration, strides) with the library's routine (patch = true), or
@@ -259,17 +308,15 @@ inline Fail PatchedVertexShaderSlow(PPCContext& ctx, uint8_t* base, uint32_t dev
     return Fail::kNone;
   }
   if (!EnsureRegion()) return Fail::kNoRegion;
-  const uint32_t at = (g_region.used + 15u) & ~15u;
-  if (at + bytes > kBumpLimit) {
+  const uint32_t copy = RegionRoom(bytes);
+  if (!copy) {
     static std::atomic<bool> told{false};
     if (!told.exchange(true)) {
-      REXLOG_ERROR("[d3d][mem] shader-bind region FULL ({} of {} bytes, {} copies): new patched vertex shaders fail from now on",
-                   g_region.used, kBumpLimit, g_copies.size());
+      REXLOG_ERROR("[d3d][mem] shader-bind region: no guest memory for block {} ({} distinct copies): new patched vertex shaders fail",
+                   g_region.blocks + 1, g_by_content.size());
     }
     return Fail::kNoRegion;
   }
-  g_region.used = at + bytes;
-  const uint32_t copy = g_region.virt + at;
   // Our private copy of the microcode as the object holds it; the patch overwrites the fetch instructions it names.
   std::memcpy(Host(base, copy), source, bytes);
   PatchedCopy c;
@@ -277,6 +324,7 @@ inline Fail PatchedVertexShaderSlow(PPCContext& ctx, uint8_t* base, uint32_t dev
   c.physical = 0x80000000u | copy;  // (Session 90: guest virtual tag, bit 31; SDK d3d_shader_tag.h)
   c.dwords = bytes >> 2;
   if (!patch) {
+    ShareOrTake(base, c);
     g_copies.emplace(std::move(key), c);
     g_stat_copies.fetch_add(1, std::memory_order_relaxed);
     out = c;
@@ -303,6 +351,7 @@ inline Fail PatchedVertexShaderSlow(PPCContext& ctx, uint8_t* base, uint32_t dev
   ctx.r6.u64 = r6;
   ctx.r7.u64 = r7;
   ctx.lr = lr;
+  ShareOrTake(base, c);
   g_copies.emplace(std::move(key), c);
   g_stat_copies.fetch_add(1, std::memory_order_relaxed);
   out = c;
@@ -365,6 +414,8 @@ inline Fail PatchedVertexShader(PPCContext& ctx, uint8_t* base, uint32_t dev, ui
   const Fail f = PatchedVertexShaderSlow(ctx, base, dev, vs, decl, strides, patch, out);
   if (f == Fail::kNone) {
     e.copy = out;
+    // (each entry holds the microcode's bytes, and an unloaded shader's entry is never asked for again: start over now and then)
+    if (t_fast.size() >= 8192) t_fast.clear();
     t_fast[fk] = std::move(e);
   }
   return f;
