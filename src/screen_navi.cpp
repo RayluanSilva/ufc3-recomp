@@ -45,7 +45,9 @@ int SetFor(uint32_t mode, uint32_t paused, uint32_t phase) {
     case 0x5C: return kSetCreate;
     case 0x6C:
       if (paused == 1) return kSetPause;
-      if (phase == 0xA) return kSetEntrance;
+      // A: the cinematics; B: the fight is over (result, decision, replays: 2026-12-14 log 027 ends "phase 9 -> B"). Neither has
+      // anything to fight with, so no buttons: the gesture set (tap = A to go on). 2026-12-19, the user: buttons only in the fight.
+      if (phase == 0xA || phase == 0xB) return kSetEntrance;
       return InMatchPhase(phase) ? kSetFight : kSetSelect;  // after the match: fighter select (mode still 6C)
     default: return kSetMenu;
   }
