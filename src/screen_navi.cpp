@@ -28,6 +28,8 @@ REXCVAR_DEFINE_STRING(ufc3_dump_globals, "", "UFC3", "Diagnostic: dump the game'
 namespace ufc3 {
 void SyncFrameRate(uint8_t* base);  // frame_rate.cpp
 void SyncShadows(const uint8_t* base);  // perf_defaults.cpp
+bool InMatchPhase(uint32_t phase);
+bool OnFighterSelect(const uint8_t* base);
 namespace {
 constexpr uint32_t kMode = 0x833CE4D4, kPaused = 0x833DEE64, kMatchPhase = 0x83578D74;
 // TouchPad's sets (the same numbers as the 2K15 port's, so its layouts carry over).
@@ -41,11 +43,25 @@ int SetFor(uint32_t mode, uint32_t paused, uint32_t phase) {
   switch (mode) {
     case 0x58: return kSetSelect;
     case 0x5C: return kSetCreate;
-    case 0x6C: return paused == 1 ? kSetPause : phase == 0xA ? kSetEntrance : kSetFight;
+    case 0x6C:
+      if (paused == 1) return kSetPause;
+      if (phase == 0xA) return kSetEntrance;
+      return InMatchPhase(phase) ? kSetFight : kSetSelect;  // after the match: fighter select (mode still 6C)
     default: return kSetMenu;
   }
 }
 }  // namespace
+
+// The match's own phases (0x83578D74): A cinematics, 8 / 9 / B the fight (between rounds, fighting, its end). After the
+// match the game goes back to fighter select without leaving mode 6C, with the phase at 7 (2026-12-19 log: "mode 6C
+// paused 0 phase 7" on fighter select). Any other phase in mode 6C is that screen.
+bool InMatchPhase(uint32_t phase) { return phase == 0x8 || phase == 0x9 || phase == 0xA || phase == 0xB; }
+
+// Fighter select by either path: mode 58, or mode 6C after a match (frame_rate.cpp: the game's 60 there too).
+bool OnFighterSelect(const uint8_t* base) {
+  const uint32_t mode = Load32(base, kMode);
+  return mode == 0x58 || (mode == 0x6C && Load32(base, kPaused) != 1 && !InMatchPhase(Load32(base, kMatchPhase)));
+}
 
 int CurrentTouchSet() { return g_set.load(std::memory_order_relaxed); }
 

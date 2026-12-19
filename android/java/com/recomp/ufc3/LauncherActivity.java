@@ -365,6 +365,10 @@ public class LauncherActivity extends Activity {
         toggle("Botões por tela", "Cada tela mostra só os botões que usa, com ícones próprios: luta, menus, pausa, "
                 + "cinemáticas, seleção de lutador e criação de lutador. Desligado = todos os botões sempre.",
                 "touch_context", true);
+        toggle("Gestos na luta", "Golpes: toque = golpe, arrastar para baixo = golpe técnico, arrastar para cima = altura. "
+                + "Um botão DEFESA: segurar = defesa alta, arrastar para baixo = defesa baixa. Técnico, defesa baixa e direcional "
+                + "saem da tela (voltam com OCULTAR em Mover os controles). Desligado = os botões de antes.",
+                "touch_fight_gestures", true);
         section("POSIÇÕES");
         Button move = button("MOVER OS CONTROLES", false);
         move.setOnClickListener(v -> {

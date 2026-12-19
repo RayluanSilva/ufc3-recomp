@@ -34,6 +34,10 @@ REXCVAR_DEFINE_BOOL(ufc3_fps_select60, true, "UFC3",
 REXCVAR_DEFINE_BOOL(ufc3_catch_up, true, "UFC3",
                     "30 fps mode: a late frame is shown at once and the next one keeps its own time, so the game does not run slow");
 
+namespace ufc3 {
+bool OnFighterSelect(const uint8_t* base);  // screen_navi.cpp: mode 58, or mode 6C after a match
+}
+
 REX_EXTERN(__imp__sub_8237B6D0);
 REX_EXTERN(__imp__sub_82748C20);
 REX_EXTERN(__imp__sub_82748DC8);
@@ -48,7 +52,9 @@ bool Want30(const uint8_t* base) {
   if (REXCVAR_GET(ufc3_fps) != 30) return false;
   if (!REXCVAR_GET(ufc3_fps_select60)) return true;
   const uint32_t m = Mode(base);
-  return m != 0x58 && m != 0x5A && m != 0x5C && m != 0x5E;  // 0x5E: venue / referee select (run_tn12 log: "screen 5E" right after 58) - slow motion at 30
+  // 2026-12-19: fighter select after a match keeps mode 6C (phase 7), so it is asked of screen_navi, not mode 58 alone.
+  if (ufc3::OnFighterSelect(base)) return false;
+  return m != 0x5A && m != 0x5C && m != 0x5E;  // 0x5E: venue / referee select (run_tn12 log: "screen 5E" right after 58) - slow motion at 30
 }
 
 void LogOnce(const uint8_t* base, const char* what, uint32_t asked, uint32_t given) {
@@ -166,19 +172,23 @@ REX_HOOK_RAW(sub_82748DC8) {
 
 namespace ufc3 {
 // From the frame-stats thread (screen_navi.cpp PollNavi, every 250 ms): fighter select and the creator open without a
-// set / restore call, so when the screen changes between them and the rest, write the fields set(60) / set(30) would.
+// set / restore call, so write the fields set(60) / set(30) would whenever the rate is not the screen's.
+// 2026-12-19: this used to act only when the screen kind changed. After a fight the game left the rate at 30 with
+// fighter select already open (halve 0x82748D38 is not hooked, and an explicit set(30) passes through), the screen kind
+// did not change, so nothing put it back to 60: fighter select in slow motion. Now the rate is held at the screen's on
+// every poll (in 30 fps mode: 30 everywhere, the game's 60 only where its 1/60 s animations need it).
 // Only between 30 and 60 (a 25 / 50 game is left alone); word stores, the game reads the block once per frame.
 void SyncFrameRate(uint8_t* base) {
+  if (REXCVAR_GET(ufc3_fps) == 30 && g_snapped.load()) {
+    const bool want30 = Want30(base);
+    const uint32_t r = Load32(base, kRate);
+    if ((r == 30 || r == 60) && r != (want30 ? 30u : 60u)) {
+      const uint32_t* from = want30 ? g_snap30 : g_snap60;
+      for (int i = 0; i < 6; ++i) *reinterpret_cast<uint32_t*>(base + 0x833C80B8u + kFields[i]) = from[i];
+      static int logged = 0;  // (one thread)
+      if (logged++ < 200) REXLOG_INFO("[ufc3][fps] screen {:X}: rate {} -> {}", Mode(base), r, want30 ? 30 : 60);
+    }
+  }
   SyncPresentPace(base);
-  if (REXCVAR_GET(ufc3_fps) != 30 || !g_snapped.load()) return;
-  static int last = -1;
-  const int want30 = Want30(base) ? 1 : 0;
-  if (want30 == last) return;
-  last = want30;
-  const uint32_t r = Load32(base, kRate);
-  if (r != 30 && r != 60) return;
-  const uint32_t* from = want30 ? g_snap30 : g_snap60;
-  for (int i = 0; i < 6; ++i) *reinterpret_cast<uint32_t*>(base + 0x833C80B8u + kFields[i]) = from[i];
-  REXLOG_INFO("[ufc3][fps] screen {:X}: rate {} -> {}", Mode(base), r, want30 ? 30 : 60);
 }
 }  // namespace ufc3

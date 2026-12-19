@@ -48,8 +48,11 @@ public final class TouchPad {
     public static final int SET_FULL = 0, SET_FIGHT = 1, SET_MENU = 2, SET_PAUSE = 3, SET_ENTRANCE = 4, SET_SELECT = 5,
             SET_CREATE = 9;
     static final int kSetCount = 11;
-    static final String[] kSetNames = {"completo", "luta", "menus", "pausa", "entrada", "selecao", "", "", "", "criar", ""};
-    static final String[] kSetTitles = {"COMPLETO", "LUTA", "MENUS", "PAUSA", "CINEMÁTICAS", "SELEÇÃO", "", "", "",
+    // Index 6 is not a screen: it is the layout key of the fight set with gestures on (KEY_FIGHT_GESTURES), so its places, sizes and
+    // hidden buttons are kept apart from the plain fight layout (which the menu scheme shares).
+    static final int KEY_FIGHT_GESTURES = 6;
+    static final String[] kSetNames = {"completo", "luta", "menus", "pausa", "entrada", "selecao", "luta_gestos", "", "", "criar", ""};
+    static final String[] kSetTitles = {"COMPLETO", "LUTA", "MENUS", "PAUSA", "CINEMÁTICAS", "SELEÇÃO", "LUTA", "", "",
             "CRIAR LUTADOR", ""};
     // 2026-12-08 (the user): two schemes only - gameplay (the fight set) and menus / screens (every other screen, the menu
     // set) - both with the fight's places and sizes. The game's other set numbers are mapped onto the menu set (setSet).
@@ -63,7 +66,15 @@ public final class TouchPad {
             C_DEF_BAIXA = 6, C_DEF_ALTA = 7, C_LEVANTAR = 8, C_SUBMISSAO = 9, C_ACEITAR = 10, C_VOLTAR = 11,
             C_ESTATISTICAS = 12, C_FECHAR = 13, C_PULAR = 14, C_AJUDA = 15, C_CAMERA = 16, C_PAUSA = 17, C_MENU = 18,
             C_CONTINUAR = 19, C_STICK_BASE = 20, C_STICK_KNOB = 21, C_DPAD = 22, C_OPCOES = 23, C_ABA_ANT = 24,
-            C_ABA_PROX = 25, C_PAG_ANT = 26, C_PAG_PROX = 27, C_DETALHES = 28, C_GIRAR = 29;
+            C_ABA_PROX = 25, C_PAG_ANT = 26, C_PAG_PROX = 27, C_DETALHES = 28, C_GIRAR = 29, C_DEFESA = 30, C_DERRUBADA = 31;
+
+    // ------------------------------------------------------------------ fight gestures (2026-12-19, the launcher's "Gestos na luta")
+    // On the fight set: each strike button (X Y A B) is tap = the strike, drag down = strike + TÉCNICO (LB), drag up = strike + ALTURA (LT);
+    // one DEFESA button (RB's place) is hold = high guard (RB), drag down while holding = low guard (RT), back up = high again. TÉCNICO,
+    // DEF. BAIXA and the d-pad start hidden (OCULTAR in the edit mode brings them back); LT stays as DERRUBADA (LT + the grapple stick =
+    // takedown). Holding DEFESA and moving the left stick is still the sway (RB + stick).
+    static volatile boolean sFightGestures = true;
+    public static void setFightGestures(boolean on) { sFightGestures = on; }
 
     /** What one control looks like on a set: shown, the caption drawn by code (sticks / d-pad), the atlas cell. */
     static final class Look {
@@ -85,10 +96,10 @@ public final class TouchPad {
                     case Y: return L(C_SOCO_DIR);
                     case A: return L(C_CHUTE_ESQ);
                     case B: return L(C_CHUTE_DIR);
-                    case LT: return L(C_ALTURA);
+                    case LT: return L(sFightGestures ? C_DERRUBADA : C_ALTURA);
                     case LB: return L(C_TECNICO);
                     case RT: return L(C_DEF_BAIXA);
-                    case RB: return L(C_DEF_ALTA);
+                    case RB: return L(sFightGestures ? C_DEFESA : C_DEF_ALTA);
                     case L3: return L(C_LEVANTAR);
                     case R3: return L(C_SUBMISSAO);
                     case START: return L(C_PAUSA);
@@ -161,6 +172,25 @@ public final class TouchPad {
 
     /** The default place of control `id` on set `set` (sets other than 0; the 2K15 tables). */
     static float[] spot(int set, int id) {
+        if (set == SET_FIGHT && sFightGestures) {  // fewer buttons, so the strikes and the guard are bigger (~20%)
+            switch (id) {
+                case X: return at(-0.477f, 0.82f, 0.09f);
+                case Y: return at(-0.477f, 0.62f, 0.09f);
+                case A: return at(-0.293f, 0.76f, 0.09f);
+                case B: return at(-0.293f, 0.56f, 0.09f);
+                case RB: return at(-0.1f, 0.86f, 0.095f);    // DEFESA, the thumb's corner
+                case R3: return at(-0.1085f, 0.52f, 0.075f);
+                case LT: return grid(0, 0);                     // DERRUBADA
+                case L3: return grid(0, 1);
+                case LB: return grid(0, 2);                     // (hidden unless brought back)
+                case RT: return at(-0.1085f, 0.30f, kBtn);      // (hidden unless brought back)
+                case START: return at(-0.093f, 0.075f, 0.058f);
+                case LSTICK: return at(0.29f, 0.67f, 0.155f);
+                case RSTICK: return at(-0.385f, 0.33f, 0.1f);
+                case DPAD: return at(0.6f, 0.84f, 0.075f);       // (hidden unless brought back)
+                default: return null;
+            }
+        }
         if (set == SET_FIGHT || set == SET_ENTRANCE || set == SET_MENU) {
             switch (id) {
                 case A: return grid(2, 0);
@@ -212,6 +242,8 @@ public final class TouchPad {
     }
     /** Each control's own size when nothing was changed: the creator's controls start at 70% (2K15). */
     static float defaultK(int set) { return 1f; }
+    /** Hidden until the player brings it back (OCULTAR): on the gesture fight layout, what the gestures replace. */
+    static boolean defaultOff(int key, int id) { return key == KEY_FIGHT_GESTURES && (id == LB || id == RT || id == DPAD); }
 
     /** One control: where it is (pixels, set by layout()) and how it looks. */
     private static final class Control {
@@ -249,6 +281,16 @@ public final class TouchPad {
     // Each finger (pointer id -> the control it went down on; 16 at most).
     private final int[] pointerControl = new int[16];
     private final float[] pointerX = new float[16], pointerY = new float[16];
+    // Fight gestures: where each finger went down and when, and what its gesture turned into.
+    private static final int G_PENDING = 0, G_PLAIN = 1, G_TEC = 2, G_ALT = 3, G_GUARD = 4, G_GUARD_LOW = 5, G_NONE = 6;
+    private static final long DECIDE_NS = 55_000_000L, LEAD_NS = 35_000_000L, TAP_NS = 80_000_000L;
+    private final float[] pointerX0 = new float[16], pointerY0 = new float[16];
+    private final long[] pointerT0 = new long[16], pointerModT = new long[16];
+    private final int[] pointerG = new int[16];
+    // A finger lifted before its strike was sent: the press goes on by itself ({button bit, 0 / LB / LT modifier, start ns, end ns}).
+    private final java.util.ArrayList<long[]> pulses = new java.util.ArrayList<>();
+    private int modEvents;  // counts the modifiers that engaged (the overlay's distinct vibration)
+    private boolean guardOn;
 
     // Sets: the screen's set (from the game), the set being edited, the set whose moves are loaded in controls[], and
     // each set's moves {offX, offY, k, off} per control (null = all defaults).
@@ -262,6 +304,7 @@ public final class TouchPad {
     }
 
     private int shownSet() { return editing ? editSet : set; }
+    private boolean gestureFight() { return shownSet() == SET_FIGHT && sFightGestures; }
     private Look look(int id) { return lookFor(shownSet(), id); }
     private boolean visible(Control c) { return look(c.id).shown && (!c.off || editing); }
     private static boolean face(int id) { return id == A || id == B || id == X || id == Y; }
@@ -285,7 +328,7 @@ public final class TouchPad {
 
     // Loads the shown set's moves into controls[] (saving the previous set's first).
     // The menu scheme has no layout of its own: it uses the fight's saved places and sizes (the user's request).
-    private static int layoutKey(int s) { return s == SET_MENU ? SET_FIGHT : s; }
+    private static int layoutKey(int s) { return s == SET_MENU ? SET_FIGHT : s == SET_FIGHT && sFightGestures ? KEY_FIGHT_GESTURES : s; }
     private void sync() {
         int want = layoutKey(shownSet());
         if (want == curKey) return;
@@ -294,7 +337,7 @@ public final class TouchPad {
         float[] v = store[want];
         for (int i = 0; i < controls.length; i++) {
             Control c = controls[i];
-            if (v == null) { c.offX = 0; c.offY = 0; c.k = defaultK(want); c.off = false; }
+            if (v == null) { c.offX = 0; c.offY = 0; c.k = defaultK(want); c.off = defaultOff(want, c.id); }
             else { c.offX = v[4 * i]; c.offY = v[4 * i + 1]; c.k = v[4 * i + 2]; c.off = v[4 * i + 3] != 0; }
         }
     }
@@ -306,7 +349,7 @@ public final class TouchPad {
         for (int i = 0; i < controls.length; i++) {
             Control c = controls[i];
             v[4 * i] = c.offX; v[4 * i + 1] = c.offY; v[4 * i + 2] = c.k; v[4 * i + 3] = c.off ? 1 : 0;
-            if (c.offX != 0 || c.offY != 0 || c.k != dk || c.off) plain = false;
+            if (c.offX != 0 || c.offY != 0 || c.k != dk || c.off != defaultOff(curKey, c.id)) plain = false;
         }
         store[curKey] = plain ? null : v;
     }
@@ -542,8 +585,9 @@ public final class TouchPad {
     }
     /** Every control of the edited set (or the screen's set) back to its default place, size and shown state. */
     public void resetLayout() {
-        float dk = defaultK(shownSet());
-        for (Control c : controls) { c.offX = 0; c.offY = 0; c.k = dk; c.off = false; }
+        int key = layoutKey(shownSet());
+        float dk = defaultK(key);
+        for (Control c : controls) { c.offX = 0; c.offY = 0; c.k = dk; c.off = defaultOff(key, c.id); }
         if (unit > 0) layout(width, height, sizePercent, opacityPercent);
     }
     private void nextEditSet() {
@@ -690,7 +734,10 @@ public final class TouchPad {
                 if (v[4 * i + 2] == dk) continue;
                 sb.append("SIZE ").append(controls[i].name()).append(String.format(java.util.Locale.ROOT, " %.4f\n", v[4 * i + 2]));
             }
-            for (int i = 0; i < controls.length; i++) if (v[4 * i + 3] != 0) sb.append("HIDE ").append(controls[i].name()).append('\n');
+            for (int i = 0; i < controls.length; i++) {
+                if (v[4 * i + 3] != 0) sb.append("HIDE ").append(controls[i].name()).append('\n');
+                else if (defaultOff(s, controls[i].id)) sb.append("SHOW ").append(controls[i].name()).append('\n');
+            }
         }
         return sb.toString();
     }
@@ -714,10 +761,11 @@ public final class TouchPad {
                 float[] v = store[s];
                 if (v == null) {
                     v = store[s] = new float[controls.length * 4];
-                    for (int i = 0; i < controls.length; i++) v[4 * i + 2] = defaultK(s);
+                    for (int i = 0; i < controls.length; i++) { v[4 * i + 2] = defaultK(s); v[4 * i + 3] = defaultOff(s, controls[i].id) ? 1 : 0; }
                 }
                 try {
                     if (f.length == 2 && f[0].equals("HIDE")) v[4 * idx + 3] = 1;
+                    else if (f.length == 2 && f[0].equals("SHOW")) v[4 * idx + 3] = 0;
                     else if (f.length == 3 && f[0].equals("SIZE")) {
                         float k = Float.parseFloat(f[2]);
                         if (Float.isFinite(k)) v[4 * idx + 2] = TouchSizeSlider.clamp(k);
@@ -759,6 +807,15 @@ public final class TouchPad {
         pointerControl[pointer] = best;
         pointerX[pointer] = x;
         pointerY[pointer] = y;
+        pointerX0[pointer] = x;
+        pointerY0[pointer] = y;
+        pointerT0[pointer] = System.nanoTime();
+        pointerG[pointer] = G_NONE;
+        if (best >= 0 && gestureFight()) {
+            int id = controls[best].id;
+            if (face(id)) pointerG[pointer] = G_PENDING;
+            else if (id == RB) pointerG[pointer] = G_GUARD;
+        }
         return update();
     }
     public boolean move(int pointer, float x, float y) {
@@ -769,23 +826,99 @@ public final class TouchPad {
     }
     public boolean up(int pointer) {
         if (pointer < 0 || pointer >= pointerControl.length) return false;
+        if (pointerControl[pointer] >= 0) {
+            int g = pointerG[pointer], bit = 1 << controls[pointerControl[pointer]].id;
+            long now = System.nanoTime();
+            if (g == G_PENDING) {  // a tap shorter than the decision time: the plain strike, sent now as a short press
+                resolve(pointer, now);
+                g = pointerG[pointer];
+            }
+            if (g == G_PENDING) {
+                pulses.add(new long[] {bit, 0, now, now + TAP_NS});
+            } else if (g == G_PLAIN && now < pointerT0[pointer] + DECIDE_NS + TAP_NS) {  // held at least TAP_NS in all
+                pulses.add(new long[] {bit, 0, now, pointerT0[pointer] + DECIDE_NS + TAP_NS});
+            } else if (g == G_TEC || g == G_ALT) {  // the strike goes out after the modifier's lead even if the finger is gone
+                long go = pointerModT[pointer] + LEAD_NS;
+                if (now < go + TAP_NS) pulses.add(new long[] {bit, g == G_TEC ? 1 : 2, now, Math.max(go, now) + TAP_NS});
+            }
+        }
         pointerControl[pointer] = -1;
+        pointerG[pointer] = G_NONE;
         return update();
     }
     /** All fingers gone (the view lost its touches). */
     public boolean cancel() {
         java.util.Arrays.fill(pointerControl, -1);
+        java.util.Arrays.fill(pointerG, G_NONE);
+        pulses.clear();
         return update();
     }
+
+    /** Fight gestures: a pending strike finger becomes plain, TÉCNICO (drag down) or ALTURA (drag up). */
+    private void resolve(int p, long now) {
+        Control c = controls[pointerControl[p]];
+        float dx = pointerX[p] - pointerX0[p], dy = pointerY[p] - pointerY0[p];
+        float thr = Math.max(c.r * 0.45f, 0.025f * unit);
+        if (Math.abs(dy) > thr && Math.abs(dy) > Math.abs(dx)) {
+            pointerG[p] = dy > 0 ? G_TEC : G_ALT;
+            pointerModT[p] = now;
+            modEvents++;
+        } else if (now - pointerT0[p] >= DECIDE_NS) {
+            pointerG[p] = G_PLAIN;
+        }
+    }
+    /** True while time alone can change the pad (a strike being decided, a modifier's lead, a short press running). */
+    public boolean needsTick() {
+        if (!pulses.isEmpty()) return true;
+        long now = System.nanoTime();
+        for (int p = 0; p < pointerControl.length; p++) {
+            if (pointerControl[p] < 0) continue;
+            if (pointerG[p] == G_PENDING) return true;
+            if ((pointerG[p] == G_TEC || pointerG[p] == G_ALT) && now - pointerModT[p] < LEAD_NS) return true;
+        }
+        return false;
+    }
+    /** Re-reads the pad for the time-driven parts (TouchOverlay calls it each frame while needsTick()). True when it changed. */
+    public boolean tick() { return update(); }
+    /** The modifiers engaged so far (the overlay vibrates differently when this grows). */
+    public int modEvents() { return modEvents; }
 
     /** Recomputes the pad from the fingers. True when something changed. */
     private boolean update() {
         int nb = 0;
         float nlx = 0, nly = 0, nrx = 0, nry = 0, nlt = 0, nrt = 0;
+        long now = System.nanoTime();
+        boolean guard = false;
         for (int p = 0; p < pointerControl.length; p++) {
             if (pointerControl[p] < 0) continue;
             Control c = controls[pointerControl[p]];
             float x = pointerX[p], y = pointerY[p];
+            switch (pointerG[p]) {
+                case G_PENDING:
+                    resolve(p, now);
+                    if (pointerG[p] == G_PENDING) continue;  // nothing sent until the gesture is known
+                    if (pointerG[p] == G_PLAIN) { nb |= 1 << c.id; continue; }
+                    // fall through: a modifier just engaged
+                case G_TEC: case G_ALT:
+                    if (pointerG[p] == G_TEC) nb |= 1 << LB; else nlt = 1;
+                    if (now - pointerModT[p] >= LEAD_NS) nb |= 1 << c.id;  // the modifier first, then the strike
+                    continue;
+                case G_PLAIN:
+                    nb |= 1 << c.id;  // held while the finger stays down, wherever it slides (a gesture, not a hit test)
+                    continue;
+                case G_GUARD: case G_GUARD_LOW: {
+                    float dy = y - pointerY0[p], thr = Math.max(c.r * 0.45f, 0.025f * unit);
+                    int g = pointerG[p];
+                    if (g == G_GUARD && dy > thr) { g = G_GUARD_LOW; modEvents++; }
+                    else if (g == G_GUARD_LOW && dy < thr * 0.5f) { g = G_GUARD; modEvents++; }
+                    pointerG[p] = g;
+                    if (g == G_GUARD_LOW) nrt = 1; else nb |= 1 << RB;
+                    guard = true;
+                    continue;
+                }
+                default:
+                    break;
+            }
             switch (c.id) {
                 case LSTICK: case RSTICK: {
                     float dx = (x - c.cx) / c.r, dy = (y - c.cy) / c.r;
@@ -812,9 +945,33 @@ public final class TouchPad {
                     break;
             }
         }
+        for (java.util.Iterator<long[]> it = pulses.iterator(); it.hasNext(); ) {
+            long[] q = it.next();
+            if (now >= q[3]) { it.remove(); continue; }
+            if (q[1] == 1) nb |= 1 << LB; else if (q[1] == 2) nlt = 1;
+            if (q[1] == 0 || now >= q[3] - TAP_NS) nb |= (int) q[0];
+        }
+        guardOn = guard;
         boolean changed = nb != buttons || nlx != lx || nly != ly || nrx != rx || nry != ry || nlt != lt || nrt != rt;
         buttons = nb; lx = nlx; ly = nly; rx = nrx; ry = nry; lt = nlt; rt = nrt;
         return changed;
+    }
+
+    /** The gesture each finger on a strike / the guard is doing, for the indicator: {x, y, r, kind} (1 TÉC, 2 ALT, 3 BAIXA). */
+    private void drawGestureHints(Painter p) {
+        for (int i = 0; i < pointerControl.length; i++) {
+            if (pointerControl[i] < 0) continue;
+            int g = pointerG[i];
+            String word = g == G_TEC ? "TÉCNICO" : g == G_ALT ? "ALTURA" : g == G_GUARD_LOW ? "DEF. BAIXA" : null;
+            if (word == null) continue;
+            Control c = controls[pointerControl[i]];
+            boolean upArrow = g == G_ALT;
+            float size = 0.03f * unit * scale, ty = c.cy - c.r * 1.25f;
+            float pad = size * 0.35f, hw = size * 0.32f * (word.length() + 2);
+            int col = g == G_ALT ? 0xFFE8A23A : g == G_TEC ? 0xFFA06EE6 : 0xFF3B8EDE;
+            p.roundRect(c.cx - hw, ty - size * 0.75f - pad, c.cx + hw, ty + size * 0.45f + pad, size * 0.5f, a(col, 1f) | 0xE0000000, true, 0);
+            p.text((upArrow ? "▲ " : "▼ ") + word, c.cx, ty, size, 0xFFFFFFFF);
+        }
     }
 
     public int buttons() { return buttons; }
@@ -838,7 +995,10 @@ public final class TouchPad {
         p.text(s, cx + o, cy + o, size, a(0xB3000000, 1f));
         p.text(s, cx, cy, size, a(0xF2FFFFFF, 1f));
     }
-    private boolean pressed(Control c) { return c.id == LT ? lt > 0 : c.id == RT ? rt > 0 : (buttons & (1 << c.id)) != 0; }
+    private boolean pressed(Control c) {
+        if (c.id == RB && gestureFight()) return guardOn;  // DEFESA: high or low
+        return c.id == LT ? lt > 0 : c.id == RT ? rt > 0 : (buttons & (1 << c.id)) != 0;
+    }
 
     public void draw(Painter p) {
         float stroke = Math.max(1.5f, 0.0055f * unit * scale);
@@ -855,6 +1015,7 @@ public final class TouchPad {
             alpha = saved;
         }
         if (editing) drawEdit(p, stroke);
+        else if (gestureFight()) drawGestureHints(p);
     }
 
     // The art from the atlas (the 2K15 anchors: buttons and sticks (160, 140) at r / 110, the d-pad (160, 160) at r / 148).
@@ -885,6 +1046,11 @@ public final class TouchPad {
                 boolean on = pressed(c);
                 if (!p.image(lk.cell, c.cx, c.cy, 160f, 140f, c.r / 110f * (on ? 0.92f : 1f), alpha)) return false;
                 if (on) p.circle(c.cx, c.cy, c.r * 0.9f, a(0x4DFFFFFF, 1f), true, 0);
+                if (!editing && gestureFight() && face(c.id)) {  // the gestures' hint, in any skin: ▲ altura, ▼ técnico
+                    float ts = 0.022f * unit * scale, mx = c.cx - c.r * 0.86f;
+                    label(p, "▲", mx, c.cy - c.r * 0.5f, ts);
+                    label(p, "▼", mx, c.cy + c.r * 0.42f, ts);
+                }
                 return true;  // the caption is in the art
             }
         }

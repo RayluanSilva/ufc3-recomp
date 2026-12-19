@@ -209,6 +209,20 @@ def guard_low():
     return i
 
 
+def guard_both():  # DEFESA: the high guard, with the drag-down arrow for the low one
+    i = guard_high().place(.86, -18, 0)
+    return i.arrow(232, 120, 214, 12, 20)
+def takedown():  # DERRUBADA: the double-leg shot (a fighter driving in low), an arrow down
+    i = Icon()
+    i.limb([(176, 150), (206, 186), (226, 222)], 27, 14)                 # the back leg driving
+    i.limb([(150, 150), (128, 190), (150, 224)], 27, 14)                 # the lead knee
+    i.limb([(96, 120), (176, 150)], 40, 30)                               # the body, level
+    i.add(lambda d: limb(d, [(150, 140), (178, 152)], 32, 28, RED), 0)    # the shorts
+    i.limb([(102, 122), (72, 168)], 15, 12).dot(70, 172, 11, RED)
+    i.limb([(110, 128), (92, 176)], 15, 12).dot(91, 180, 11, RED)
+    i.dot(84, 100, 17)
+    i.arrow(236, 70, 200, 12, 20)
+    return i
 def get_up():
     i = Icon()
     i.limb([(108, 160), (116, 208), (70, 222)], 27, 14)                 # the knee on the mat
@@ -386,6 +400,7 @@ CELLS = [
     button('LB', XG, 'ABA ANT.', tab()), button('RB', XG, 'PRÓX. ABA', tab().flip()),
     button('LT', XG, 'PÁG. ANT.', page()), button('RT', XG, 'PRÓX. PÁG.', page().flip()),
     button('L3', XG, 'DETALHES', mark('i')), button('R3', XG, 'VISTA', rotate()),
+    button('RB', XG, 'DEFESA', guard_both()), button('LT', XG, 'DERRUBADA', takedown()),   # 30, 31: the fight gestures' set
 ]
 
 if __name__ == '__main__':

@@ -106,6 +106,9 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         toggle = standalone ? null : new PadToggle(context, this::onToggleTap);
         painter = new CanvasPainter(context);
         perScreen = !standalone && context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getBoolean("touch_context", true);
+        // 2026-12-19: the launcher's "Gestos na luta" (strike drag down / up = TÉCNICO / ALTURA, one DEFESA button). Before the layout is
+        // read: the fight's layout key depends on it.
+        TouchPad.setFightGestures(context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getBoolean("touch_fight_gestures", true));
         pad.setLayoutText(readLayout(context));
         setFocusable(false);
         setVisibility(GONE);  // updateShown shows it when wanted
@@ -201,6 +204,12 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     private void sendPad() {
         if (standalone) return;
         try {
+            if (gestures()) {
+                // Gesture mode: no drawn controls; only the pulse being pressed (G_LT / G_RT are the triggers).
+                int g = gestureDown;
+                nativeUpdate(g & 0xFFFF, 0, 0, 0, 0, (g & G_LT) != 0 ? 1f : 0f, (g & G_RT) != 0 ? 1f : 0f);
+                return;
+            }
             nativeUpdate(pad.buttons(), pad.lx(), pad.ly(), pad.rx(), pad.ry(), pad.lt(), pad.rt());
         } catch (UnsatisfiedLinkError ignored) {
         }
@@ -297,10 +306,182 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             lastSet = s;
             Log.i(TAG, "touch controls: set " + (s >= 0 && s < TouchPad.kSetNames.length ? TouchPad.kSetNames[s] : "?"));
         }
+        final boolean g = gestures();
+        if (g != lastGestures) {
+            lastGestures = g;
+            Log.i(TAG, "touch controls: " + (g ? "gestures (no buttons)" : "buttons"));
+            pad.cancel();
+            gestureReset();
+            if (shown && !hold) sendPad();
+            updateExclusion();
+            invalidate();
+        }
         if (pad.setSet(s)) {
             if (shown && !hold) sendPad();
             invalidate();
         }
+    }
+
+    // ------------------------------------------------------------------ gesture mode (every screen but the fight)
+    // ufc3 (2026-12-19): the buttons show only while fighting. Everywhere else (menus, fighter select, the creator, the pause, the
+    // cinematics) the screen itself is the control: the game has no cursor, so each gesture becomes a short press on the virtual pad.
+    //   tap = A (confirm)       2-finger tap = B (back)       3-finger tap = Y       long press = START       2-finger long press = X
+    //   swipe = d-pad in that direction (keep dragging: one more step per stretch)
+    //   2-finger swipe left/right = LB/RB (tabs), up/down = LT/RT (pages)
+    // The LUTA | MENU switch stays at the top centre: on a menu it brings the menu buttons back (and takes them away again).
+    private static final int G_A = 1, G_B = 1 << 1, G_X = 1 << 2, G_Y = 1 << 3, G_START = 1 << 6, G_LB = 1 << 9, G_RB = 1 << 10,
+            G_UP = 1 << 11, G_DOWN = 1 << 12, G_LEFT = 1 << 13, G_RIGHT = 1 << 14, G_LT = 1 << 16, G_RT = 1 << 17;
+    private static final long PRESS_MS = 90, GAP_MS = 60, LONG_MS = 500, TAP_MS = 350;
+    private boolean lastGestures;
+    private int gestureDown;                                   // the pulse held on the pad right now
+    private final java.util.ArrayDeque<Integer> pulses = new java.util.ArrayDeque<>();
+    private boolean pulsing;
+    private int gPointers;                                     // most fingers down at once in this gesture
+    private boolean gFired, gCancelled;
+    private long gStart;
+    private float gBaseX, gBaseY;
+
+    /** True when touches are gestures instead of drawn buttons. */
+    private boolean gestures() {
+        if (standalone || !perScreen || pad.editing() || forced >= 0) return false;
+        return autoScheme != TouchPad.SET_FIGHT && autoScheme != TouchPad.SET_FULL && autoScheme >= 0;
+    }
+
+    private void pulse(int bits) {
+        if (pulses.size() >= 4) return;  // a fast drag must not queue up a long tail
+        pulses.add(bits);
+        if (vibrate) buzz();
+        if (!pulsing) nextPulse();
+    }
+
+    private final Runnable releasePulse = () -> {
+        gestureDown = 0;
+        sendPad();
+        handler.postDelayed(this::nextPulse, GAP_MS);
+    };
+
+    private void nextPulse() {
+        Integer b = pulses.poll();
+        if (b == null || !gestures() || !shown) {
+            pulsing = false;
+            pulses.clear();
+            return;
+        }
+        pulsing = true;
+        if (!active) syncActive();
+        gestureDown = b;
+        sendPad();
+        handler.postDelayed(releasePulse, PRESS_MS);
+    }
+
+    private void gestureReset() {
+        handler.removeCallbacks(longPress);
+        handler.removeCallbacks(releasePulse);
+        pulses.clear();
+        pulsing = false;
+        gestureDown = 0;
+        gPointers = 0;
+        gFired = gCancelled = false;
+    }
+
+    private final Runnable longPress = () -> {
+        if (gFired || gCancelled || gPointers == 0) return;
+        gFired = true;
+        pulse(gPointers >= 2 ? G_X : G_START);
+    };
+
+    private void centroid(MotionEvent e, int skip, float[] out) {
+        float x = 0, y = 0;
+        int n = 0;
+        for (int i = 0; i < e.getPointerCount(); i++) {
+            if (i == skip || e.getPointerId(i) == switchPointer) continue;
+            x += e.getX(i);
+            y += e.getY(i);
+            n++;
+        }
+        out[0] = n > 0 ? x / n : 0;
+        out[1] = n > 0 ? y / n : 0;
+    }
+    private final float[] gc = new float[2];
+
+    private boolean onGestureTouch(MotionEvent e) {
+        final int action = e.getActionMasked();
+        final float step = 0.08f * Math.min(getWidth(), getHeight());  // ~86 px on a 1080p screen
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                int i = e.getActionIndex();
+                if (switchPointer < 0 && onSwitch(e.getX(i), e.getY(i))) {
+                    switchPointer = e.getPointerId(i);
+                    invalidate();
+                    break;
+                }
+                if (action == MotionEvent.ACTION_DOWN || gPointers == 0) {
+                    gPointers = 0;
+                    gFired = gCancelled = false;
+                    gStart = e.getEventTime();
+                }
+                int fingers = e.getPointerCount() - (switchPointer >= 0 ? 1 : 0);
+                gPointers = Math.max(gPointers, fingers);
+                centroid(e, -1, gc);
+                gBaseX = gc[0];
+                gBaseY = gc[1];
+                handler.removeCallbacks(longPress);
+                if (!gFired) handler.postDelayed(longPress, LONG_MS);
+                break;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (gPointers == 0 || gCancelled) break;
+                centroid(e, -1, gc);
+                float dx = gc[0] - gBaseX, dy = gc[1] - gBaseY;
+                if (Math.abs(dx) < step && Math.abs(dy) < step) break;
+                handler.removeCallbacks(longPress);
+                boolean horiz = Math.abs(dx) >= Math.abs(dy);
+                int bits;
+                if (gPointers >= 2) {
+                    if (gFired) break;  // one tab / page per two-finger swipe
+                    bits = horiz ? (dx > 0 ? G_RB : G_LB) : (dy > 0 ? G_RT : G_LT);
+                } else {
+                    bits = horiz ? (dx > 0 ? G_RIGHT : G_LEFT) : (dy > 0 ? G_DOWN : G_UP);
+                }
+                gFired = true;
+                gBaseX = gc[0];
+                gBaseY = gc[1];
+                pulse(bits);
+                break;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: {
+                int i = e.getActionIndex();
+                if (e.getPointerId(i) == switchPointer) {
+                    switchPointer = -1;
+                    if (onSwitch(e.getX(i), e.getY(i))) flipScheme();
+                    else invalidate();
+                    break;
+                }
+                if (action == MotionEvent.ACTION_UP || e.getPointerCount() - 1 - (switchPointer >= 0 ? 1 : 0) <= 0) {
+                    handler.removeCallbacks(longPress);
+                    if (!gFired && !gCancelled && gPointers > 0 && e.getEventTime() - gStart <= TAP_MS)
+                        pulse(gPointers >= 3 ? G_Y : gPointers == 2 ? G_B : G_A);
+                    gPointers = 0;
+                } else {
+                    // a finger lifted while others stay: the base moves to the remaining fingers' centre
+                    centroid(e, i, gc);
+                    gBaseX = gc[0];
+                    gBaseY = gc[1];
+                }
+                break;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                handler.removeCallbacks(longPress);
+                if (switchPointer >= 0) { switchPointer = -1; invalidate(); }
+                gCancelled = true;
+                gPointers = 0;
+                break;
+            default:
+                break;
+        }
+        return true;
     }
 
     // Attach / remove the game's virtual pad to match; retried every second until the game's input is up.
@@ -340,7 +521,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         if (android.os.Build.VERSION.SDK_INT < 29) return;
         java.util.ArrayList<android.graphics.Rect> rects = new java.util.ArrayList<>();
         int w = getWidth(), h = getHeight();
-        if (shown && !portrait && w > 0 && h > 0) {
+        if (shown && !portrait && !gestures() && w > 0 && h > 0) {
             int edge = Math.round(48 * getResources().getDisplayMetrics().density);
             int top = h - Math.round(h * 0.4f);
             rects.add(new android.graphics.Rect(0, top, edge, h));
@@ -361,7 +542,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     protected void onDraw(Canvas canvas) {
         if (portrait) return;
         painter.canvas = canvas;
-        pad.draw(painter);
+        if (!gestures()) pad.draw(painter);
         if (!standalone && !pad.editing()) drawSwitch(canvas);
     }
 
@@ -371,19 +552,28 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     private boolean placeSwitch() {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0 || h > w) return false;
-        float unit = Math.min(h, w / TouchPad.kMinAspect), r = 0.045f * unit, cy = 0.075f * unit;
+        float unit = Math.min(h, w / TouchPad.kMinAspect), r = 0.03f * unit, cy = 0.06f * unit;  // 2026-12-19: smaller (was 0.045 / 0.075)
         switchRect.set(w / 2f - r, cy - r, w / 2f + r, cy + r);
         return true;
     }
 
     private boolean onSwitch(float x, float y) {
         if (standalone || pad.editing() || !placeSwitch()) return false;
-        float dx = x - switchRect.centerX(), dy = y - switchRect.centerY(), reach = switchRect.width() * 0.5f * 1.4f;
+        float dx = x - switchRect.centerX(), dy = y - switchRect.centerY(), reach = switchRect.width() * 0.5f * 2.1f;  // the touch area as before the smaller drawing
         return dx * dx + dy * dy <= reach * reach;
     }
 
     private void flipScheme() {
-        forced = pad.set() == TouchPad.SET_FIGHT ? TouchPad.SET_MENU : TouchPad.SET_FIGHT;
+        // Off the fight: gestures <-> the menu buttons. In the fight: as before (fight <-> menu buttons).
+        if (gestures()) forced = TouchPad.SET_MENU;
+        else if (forced >= 0 && perScreen && autoScheme != TouchPad.SET_FIGHT && autoScheme != TouchPad.SET_FULL) forced = -1;
+        else forced = pad.set() == TouchPad.SET_FIGHT ? TouchPad.SET_MENU : TouchPad.SET_FIGHT;
+        if (forced < 0) {
+            Log.i(TAG, "touch controls: switch -> gestures");
+            updateSet();
+            invalidate();
+            return;
+        }
         Log.i(TAG, "touch controls: switch -> " + TouchPad.kSetNames[forced]);
         updateSet();
         invalidate();
@@ -393,9 +583,11 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         if (!placeSwitch()) return;
         float cx = switchRect.centerX(), cy = switchRect.centerY(), r = switchRect.width() / 2f;
         boolean fight = pad.set() == TouchPad.SET_FIGHT, pressed = switchPointer >= 0;
-        int alpha = Math.max(0x50, Math.min(0xFF, opacity * 255 / 100));
+        // 2026-12-19: faint when idle (fill ~25%, outline and icon ~40% of the pad's opacity); full only while pressed.
+        int full = Math.max(0x50, Math.min(0xFF, opacity * 255 / 100));
+        int alpha = pressed ? full : full * 0x66 / 0xFF;
         switchPaint.setStyle(Paint.Style.FILL);
-        switchPaint.setColor((pressed ? alpha : alpha * 0xA0 / 0xFF) << 24 | (fight ? 0xE5533D : 0x3B8EDE));
+        switchPaint.setColor((pressed ? full * 0xA0 / 0xFF : full * 0x40 / 0xFF) << 24 | (fight ? 0xE5533D : 0x3B8EDE));
         canvas.drawCircle(cx, cy, r, switchPaint);
         switchPaint.setStyle(Paint.Style.STROKE);
         switchPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -419,7 +611,8 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     public boolean onTouchEvent(MotionEvent e) {
         if (!shown || portrait) return false;
         if (pad.editing()) return onEditTouch(e);
-        int before = pad.buttons();
+        if (gestures()) return onGestureTouch(e);
+        int before = pad.buttons(), mods = pad.modEvents();
         boolean changed = false;
         int action = e.getActionMasked();
         switch (action) {
@@ -462,10 +655,36 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         if (changed) {
             if (!active) syncActive();
             sendPad();
-            if (vibrate && (pad.buttons() & ~before) != 0) buzz();
+            if (vibrate && pad.modEvents() != mods) buzz(30);  // a gesture's modifier: a longer pulse than a press
+            else if (vibrate && (pad.buttons() & ~before) != 0) buzz();
             invalidate();
         }
+        scheduleTick();
         return true;
+    }
+
+    // Fight gestures: a strike is sent only once its gesture is known (~55 ms, or at once on a drag), a modifier leads its strike and a
+    // short tap is held for 80 ms by itself, so the pad is read again every frame while the pad says time can change it.
+    private boolean tickScheduled;
+    private final Runnable ticker = new Runnable() {
+        @Override public void run() {
+            tickScheduled = false;
+            if (!shown) return;
+            int before = pad.buttons(), mods = pad.modEvents();
+            if (pad.tick()) {
+                if (!active) syncActive();
+                sendPad();
+                if (vibrate && pad.modEvents() != mods) buzz(30);
+                else if (vibrate && (pad.buttons() & ~before) != 0) buzz();
+                invalidate();
+            }
+            scheduleTick();
+        }
+    };
+    private void scheduleTick() {
+        if (tickScheduled || !pad.needsTick()) return;
+        tickScheduled = true;
+        handler.postDelayed(ticker, 8);
     }
 
     private boolean onEditTouch(MotionEvent e) {
@@ -501,9 +720,10 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         return true;
     }
 
-    private void buzz() {
+    private void buzz() { buzz(12); }
+    private void buzz(int ms) {
         Vibrator v = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
-        if (v != null && v.hasVibrator()) v.vibrate(VibrationEffect.createOneShot(12, VibrationEffect.DEFAULT_AMPLITUDE));
+        if (v != null && v.hasVibrator()) v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
     }
 
     /** TouchPad's drawing on an Android Canvas. */

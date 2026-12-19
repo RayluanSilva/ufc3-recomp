@@ -150,6 +150,24 @@ def icon_shield(d, up):
     chevron(d, 160, 128 if up else 136, up, 0.85, 11)
 
 
+def icon_guard_both(d):  # DEFESA: the shield with a chevron up (hold) and one down (drag down)
+    pts = [(160, 58), (216, 78), (210, 158), (160, 206), (110, 158), (104, 78)]
+    d.polygon([v * S for p in pts for v in p], outline=W, width=lw(11))
+    chevron(d, 160, 112, True, 0.62, 10)
+    chevron(d, 160, 156, False, 0.62, 10)
+
+
+def icon_takedown(d):  # DERRUBADA: a fighter shooting low at the legs, an arrow down
+    d.ellipse(P(84, 92, 116, 124), fill=W)                       # head, low
+    stick(d, [(112, 122), (176, 140)], 13)                       # the body level
+    stick(d, [(176, 140), (200, 192)], 12)                       # the back leg
+    stick(d, [(150, 134), (140, 186)], 12)                       # the lead knee
+    stick(d, [(112, 124), (84, 160)], 10)                        # the arms reaching
+    stick(d, [(118, 128), (98, 168)], 10)
+    d.line(P(232, 70, 232, 176), fill=W, width=lw(11))
+    d.polygon(P(232, 198, 256, 166, 208, 166), fill=W)
+
+
 def icon_height(d):
     # double vertical arrow beside a small stick figure
     d.line(P(196, 70, 196, 200), fill=W, width=lw(11))
@@ -392,6 +410,8 @@ CELLS = [
     button(ORANGE, 'RT', 'PRÓX. PÁG.', icon_page(False)),                          # 27
     button(GREY, 'L3', 'DETALHES', icon_info),                                     # 28
     button(GREY, 'R3', 'VISTA', icon_rotate),                                      # 29
+    button(GREY, 'RB', 'DEFESA', icon_guard_both, 'ARRASTE: BAIXA'),                      # 30 (fight gestures: hold = high, drag down = low)
+    button(ORANGE, 'LT', 'DERRUBADA', icon_takedown),                              # 31 (LT + the grapple stick)
 ]
 
 atlas = Image.new('RGBA', (1280, 320 * ((len(CELLS) + 3) // 4)), (0, 0, 0, 0))
