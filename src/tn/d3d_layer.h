@@ -295,12 +295,16 @@ inline void WriteRing(PPCContext& ctx, uint8_t* base, uint32_t dev, const uint32
 }
 
 // The record under construction (host values; St32 swaps them into the guest command memory).
+// (ufc3 perf 2026-12-19: w starts with kHead spare dwords, the token header's room: a record that fits one token - nearly every
+// draw - is written from w itself, without first copying it behind a header in a second vector: 6.4% vector insert + part
+// of memcpy's 4% of the RenderCmd thread in the TN fight profile.)
+inline constexpr uint32_t kHead = 3;
 struct Record {
-  std::vector<uint32_t> w;       // the items
+  std::vector<uint32_t> w;       // [kHead spare] then the items
   std::vector<uint32_t> item_at; // start of each item in w
   uint32_t runs = 0, run_registers = 0, shaders = 0, chunks = 0;
   void Clear() {
-    w.clear();
+    w.resize(kHead);
     item_at.clear();
     runs = run_registers = shaders = chunks = 0;
   }
@@ -353,7 +357,14 @@ struct Record {
     ++chunks;
   }
 };
-inline thread_local Record t_rec;
+// (ufc3 perf 2026-12-19: LayeredDraw's per-thread state in one thread_local: each thread_local access in this dlopen'ed library is a
+// call to the linker's dynamic TLS resolver.)
+struct LayerTls {
+  Record rec;
+  wwe2k14::d3d_bind::BindPlan plan;
+  std::vector<uint32_t> tok;
+};
+inline thread_local LayerTls t_layer;
 
 // Calls f(first_bit, length) for every run of consecutive set bits of `mask`, counted from the most significant bit (bit 63
 // = 0): the walk the library's run writers do (leading zeros, then leading ones).
@@ -528,13 +539,14 @@ inline bool LayeredDraw(PPCContext& ctx, uint8_t* base, bool sequential) {
   const uint64_t m_misc = Ld64(base, dev + 32);
   const bool any = m_vs | m_ps | m_main | m_fetch | m_misc;
 
-  Record& rec = t_rec;
+  LayerTls& tls = t_layer;
+  Record& rec = tls.rec;
   rec.Clear();
 
   // 2. The shader bind is planned first (it reads the device, writes nothing); every fallback decision is made before the
   // plan's device words are committed. The bind runs after the float flushes in the original, which only matters for the order
   // of the record's items, kept below.
-  static thread_local wwe2k14::d3d_bind::BindPlan plan;  // (Session 94: reused, Plan() resets it; no per-draw vector allocations)
+  wwe2k14::d3d_bind::BindPlan& plan = tls.plan;  // (Session 94: reused, Plan() resets it; no per-draw vector allocations)
   bool binds = false;
   uint64_t r30 = m_main;
   if (m_main && (uint32_t(m_main) & 0x1E0000u)) {
@@ -669,7 +681,7 @@ inline bool LayeredDraw(PPCContext& ctx, uint8_t* base, bool sequential) {
   }
   if (!any) g_stats.empty_state.fetch_add(1, std::memory_order_relaxed);
 
-  static thread_local std::vector<uint32_t> tok;
+  std::vector<uint32_t>& tok = tls.tok;
   const size_t items = rec.item_at.size();
   size_t item = 0;
   while (item < items) {
@@ -684,6 +696,16 @@ inline bool LayeredDraw(PPCContext& ctx, uint8_t* base, bool sequential) {
     }
     const uint32_t from = rec.item_at[item];
     const uint32_t to = last < items ? rec.item_at[last] : uint32_t(rec.w.size());
+    if (item == 0 && last == items && from == kHead) {  // the whole record in one token: header into w's spare room
+      uint32_t* w = rec.w.data();
+      w[0] = 0xC0000000u | ((payload - 1) << 16) | (kTokenOpcode << 8);
+      w[1] = kTokenMagic;
+      w[2] = g_seq.fetch_add(1, std::memory_order_relaxed) + 1;
+      WriteRing(ctx, base, dev, w, to);
+      g_stats.tokens.fetch_add(1, std::memory_order_relaxed);
+      g_stats.token_dwords.fetch_add(to, std::memory_order_relaxed);
+      break;
+    }
     tok.clear();
     tok.push_back(0xC0000000u | ((payload - 1) << 16) | (kTokenOpcode << 8));
     tok.push_back(kTokenMagic);

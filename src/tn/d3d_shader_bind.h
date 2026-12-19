@@ -59,6 +59,7 @@
 #include <rex/cvar.h>
 #include "d3d_inline_types.h"
 #include "guest_view.h"  // S100 strip-360 tier C: the 0xE0000000 view rule, one place
+#include "guest_frame.h"  // ufc3 perf: g_guest_frame (the fast cache's once-a-frame byte check)
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
@@ -363,12 +364,21 @@ inline Fail PatchedVertexShaderSlow(PPCContext& ctx, uint8_t* base, uint32_t dev
 // only, and a hit is accepted only when the skey inputs are byte-equal and the source / pristine bytes compare equal to the
 // snapshot taken when the entry was stored - so a hit finds exactly the copy the slow path's key (which hashes the same bytes)
 // would find. The copies are never removed from g_copies, so a stored entry stays valid.
+// (ufc3 perf 2026-12-19: the source / pristine compare - the whole microcode, ~3.7% of the RenderCmd thread as memcmp in the TN
+// fight profile - runs once per guest frame per entry: later hits in the same frame trust it. A shader's microcode is not
+// replaced while the frame that draws with it is still being recorded; the skey (address, offset, size, decl) is still compared
+// on every hit.)
 struct FastEntry {
   std::vector<uint8_t> skey, source, pristine;
   PatchedCopy copy;
+  uint64_t checked_frame = ~0ull;
 };
-inline thread_local std::unordered_map<uint64_t, FastEntry> t_fast;
-inline thread_local std::vector<uint8_t> t_skey;
+// (ufc3 perf: one thread_local for both - each access is a dynamic TLS resolver call in this dlopen'ed library)
+struct FastTls {
+  std::unordered_map<uint64_t, FastEntry> fast;
+  std::vector<uint8_t> skey;
+};
+inline thread_local FastTls t_fast_tls;
 inline std::atomic<uint64_t> g_stat_fast_hits{0}, g_stat_fast_misses{0};
 
 inline Fail PatchedVertexShader(PPCContext& ctx, uint8_t* base, uint32_t dev, uint32_t vs, uint32_t decl,
@@ -381,7 +391,9 @@ inline Fail PatchedVertexShader(PPCContext& ctx, uint8_t* base, uint32_t dev, ui
   const uint8_t* source = Host(base, Ld32(base, vs + 32) + ucode_offset);
   const uint8_t* pristine = Host(base, vs + 68);
   constexpr size_t kPristine = 416 - 68;
-  std::vector<uint8_t>& skey = t_skey;
+  FastTls& ftls = t_fast_tls;
+  auto& t_fast = ftls.fast;
+  std::vector<uint8_t>& skey = ftls.skey;
   skey.clear();
   auto put = [&](const void* p, size_t n) { skey.insert(skey.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
   const uint8_t tag = patch ? 'P' : 'C';
@@ -396,9 +408,12 @@ inline Fail PatchedVertexShader(PPCContext& ctx, uint8_t* base, uint32_t dev, ui
   }
   const uint64_t fk = Hash64(skey.data(), skey.size());
   if (auto it = t_fast.find(fk); it != t_fast.end()) {
-    const FastEntry& e = it->second;
-    if (e.skey == skey && e.source.size() == bytes && std::memcmp(e.source.data(), source, bytes) == 0 &&
-        (!patch || std::memcmp(e.pristine.data(), pristine, kPristine) == 0)) {
+    FastEntry& e = it->second;
+    const uint64_t frame = wwe2k14::g_guest_frame.load(std::memory_order_relaxed);
+    if (e.skey == skey && e.source.size() == bytes &&
+        (e.checked_frame == frame ||
+         (std::memcmp(e.source.data(), source, bytes) == 0 && (!patch || std::memcmp(e.pristine.data(), pristine, kPristine) == 0)))) {
+      e.checked_frame = frame;
       g_stat_reused.fetch_add(1, std::memory_order_relaxed);
       g_stat_fast_hits.fetch_add(1, std::memory_order_relaxed);
       out = e.copy;
@@ -520,7 +535,17 @@ inline void AddLiterals(BindPlan& p, const uint8_t* base, uint32_t rec, uint32_t
     run.first_register = 0x4000 + index * 4;
     run.count = count;
     run.value_offset = uint32_t(p.values.size());
-    for (uint32_t i = 0; i < count; ++i) p.values.push_back(Ld32(base, src + 4 * i));
+    // (ufc3 perf 2026-12-19: one resize and a swapped block copy - the literals are one contiguous block of the shader object, one
+    // address translation - instead of a push_back and a translation per word: ~2.4% of the RenderCmd thread in the TN profile.)
+    WWE_FEED_NOTE(src, 4 * count);
+    p.values.resize(run.value_offset + count);
+    uint32_t* d = p.values.data() + run.value_offset;
+    const uint8_t* s = Host(base, src);
+    for (uint32_t i = 0; i < count; ++i) {
+      uint32_t be;
+      std::memcpy(&be, s + 4 * i, 4);
+      d[i] = std::byteswap(be);
+    }
     p.runs.push_back(run);
   }
 }

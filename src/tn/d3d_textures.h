@@ -366,9 +366,37 @@ inline void OnDestroy(uint8_t* base, uint32_t addr) {
 // The draw writers' call (F1 IndexedDraw, F3 inline Begin): classify the dirty texture slots and send Define / Bind items.
 // m_fetch: the draw's dirty fetch mask as the writers read it (slot n = bit 31 - n of the low 32 bits).
 // ------------------------------------------------------------------------------------------------------------------------------
-inline thread_local std::array<uint32_t, 32> t_last_ptr{};
-inline thread_local std::array<std::array<uint32_t, 6>, 32> t_last_words{};
-inline thread_local std::vector<uint32_t> t_q;
+// (ufc3 perf 2026-12-19: OnDraw's per-thread state in ONE thread_local - the game library is dlopen'ed, so every thread_local
+// access is a call to the linker's dynamic TLS resolver: 3.7% of the RenderCmd thread across the layer. The per-slot counters
+// are summed in a local LocalCounts and added to the shared atomics once per draw instead of ~7 atomic adds per dirty slot.)
+struct DrawTls {
+  std::array<uint32_t, 32> last_ptr{};
+  std::array<std::array<uint32_t, 6>, 32> last_words{};
+  std::vector<uint32_t> q, binds;
+};
+inline thread_local DrawTls t_draw;
+struct LocalCounts {
+  uint64_t slots_dirty = 0, slots_texture = 0, slot_ptr_changed = 0, slots_null = 0, slots_unregistered = 0, slots_words_differ = 0,
+           slots_with_id = 0, silent_changes = 0, redefines = 0, race_skips = 0, defines = 0;
+  std::array<uint64_t, kKindCount> with_id_by_kind{};
+  std::array<uint64_t, 6> word_diff_words{};
+  void AddTo(Counters& c) const {
+    auto add = [](std::atomic<uint64_t>& a, uint64_t v) { if (v) a.fetch_add(v, std::memory_order_relaxed); };
+    add(c.slots_dirty, slots_dirty);
+    add(c.slots_texture, slots_texture);
+    add(c.slot_ptr_changed, slot_ptr_changed);
+    add(c.slots_null, slots_null);
+    add(c.slots_unregistered, slots_unregistered);
+    add(c.slots_words_differ, slots_words_differ);
+    add(c.slots_with_id, slots_with_id);
+    add(c.silent_changes, silent_changes);
+    add(c.redefines, redefines);
+    add(c.race_skips, race_skips);
+    add(c.defines, defines);
+    for (size_t k = 0; k < with_id_by_kind.size(); ++k) add(c.with_id_by_kind[k], with_id_by_kind[k]);
+    for (size_t k = 0; k < word_diff_words.size(); ++k) add(c.word_diff_words[k], word_diff_words[k]);
+  }
+};
 
 inline void OnDraw(uint8_t* base, uint32_t dev, uint64_t m_fetch) {
   const int mode = Mode();
@@ -385,10 +413,14 @@ inline void OnDraw(uint8_t* base, uint32_t dev, uint64_t m_fetch) {
     send = false;
     c.recording_off.fetch_add(1, std::memory_order_relaxed);
   }
-  std::vector<uint32_t>& q = t_q;
+  DrawTls& tls = t_draw;
+  std::vector<uint32_t>& q = tls.q;
   q.clear();
-  static thread_local std::vector<uint32_t> binds;
+  std::vector<uint32_t>& binds = tls.binds;
   binds.clear();
+  auto& t_last_ptr = tls.last_ptr;
+  auto& t_last_words = tls.last_words;
+  LocalCounts lc;
   const uint32_t dirty = uint32_t(m_fetch & 0xFFFFFFFFull);
   // Session 94 (wwe2k14_d3d_record_lean): outside the trace mode a clean slot is never looked at (its shadow words only feed the trace's
   // silent-change count), so the walk visits the dirty slots only instead of reading 32 x 6 words every draw.
@@ -411,22 +443,22 @@ inline void OnDraw(uint8_t* base, uint32_t dev, uint64_t m_fetch) {
     if (trace && !is_dirty) {
       bool same = true;
       for (uint32_t k = 0; k < 6; ++k) same &= t_last_words[n][k] == shadow[k];
-      if (!same && t_last_ptr[n] != 0) c.silent_changes.fetch_add(1, std::memory_order_relaxed);  // changed with no dirty bit
+      if (!same && t_last_ptr[n] != 0) ++lc.silent_changes;  // changed with no dirty bit
     }
     t_last_words[n] = {shadow[0], shadow[1], shadow[2], shadow[3], shadow[4], shadow[5]};
     if (!is_dirty) continue;
-    c.slots_dirty.fetch_add(1, std::memory_order_relaxed);
-    c.slots_texture.fetch_add(1, std::memory_order_relaxed);
+    ++lc.slots_dirty;
+    ++lc.slots_texture;
     const uint32_t ptr = dl::Ld32(base, dev + 12792 + 4 * n);  // UFC: 2K14 dev+12920 -> dev+12792 (SetTexture 0x8236E9D8: addi r11,r4,3198)
-    if (ptr != t_last_ptr[n]) c.slot_ptr_changed.fetch_add(1, std::memory_order_relaxed);
+    if (ptr != t_last_ptr[n]) ++lc.slot_ptr_changed;
     t_last_ptr[n] = ptr;
     if (!ptr) {
-      c.slots_null.fetch_add(1, std::memory_order_relaxed);
+      ++lc.slots_null;
       continue;
     }
     Obj o;
     if (!FindLive(ptr, o)) {
-      c.slots_unregistered.fetch_add(1, std::memory_order_relaxed);
+      ++lc.slots_unregistered;
       continue;
     }
     // The header now vs the slot's record: do the identity words agree after SetTexture's conversion and merge?
@@ -438,7 +470,7 @@ inline void OnDraw(uint8_t* base, uint32_t dev, uint64_t m_fetch) {
       const uint32_t x = (shadow[k] ^ conv[k]);
       if (x & kIdentityMask[k]) {
         differ = true;
-        c.word_diff_words[k].fetch_add(1, std::memory_order_relaxed);
+        ++lc.word_diff_words[k];
       }
       if (trace && x) {
         std::lock_guard<std::mutex> lock(r.m);
@@ -446,7 +478,7 @@ inline void OnDraw(uint8_t* base, uint32_t dev, uint64_t m_fetch) {
       }
     }
     if (differ) {
-      c.slots_words_differ.fetch_add(1, std::memory_order_relaxed);
+      ++lc.slots_words_differ;
       if (trace && LogRoom()) {
         REXLOG_INFO("[d3d][tex] slot {} obj {:08X} (id {} {} {}) record differs from the header: shadow {:08X} {:08X} {:08X} {:08X} {:08X} {:08X} "
                     "header-converted {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}",
@@ -455,8 +487,8 @@ inline void OnDraw(uint8_t* base, uint32_t dev, uint64_t m_fetch) {
       }
       continue;
     }
-    c.slots_with_id.fetch_add(1, std::memory_order_relaxed);
-    c.with_id_by_kind[o.kind].fetch_add(1, std::memory_order_relaxed);
+    ++lc.slots_with_id;
+    ++lc.with_id_by_kind[o.kind];
     if (!send) {
       // (trace only) remember that this object has been bound
       std::lock_guard<std::mutex> lock(r.m);
@@ -467,7 +499,7 @@ inline void OnDraw(uint8_t* base, uint32_t dev, uint64_t m_fetch) {
     bool need_define = !o.defined_sent;
     if (!need_define) {
       for (uint32_t k = 0; k < 6 && !need_define; ++k) need_define = (o.defined[k] ^ conv[k]) & kIdentityMask[k];
-      if (need_define) c.redefines.fetch_add(1, std::memory_order_relaxed);
+      if (need_define) ++lc.redefines;
     }
     // The object at the slot's pointer is looked at again under the lock: the id must still be the one this draw classified (a destroy /
     // create on another thread between FindLive and here would otherwise Bind a retired id, or mark the new object as told).
@@ -485,15 +517,16 @@ inline void OnDraw(uint8_t* base, uint32_t dev, uint64_t m_fetch) {
       }
     }
     if (!still_there) {
-      c.race_skips.fetch_add(1, std::memory_order_relaxed);
+      ++lc.race_skips;
       continue;
     }
     if (need_define) {
       AddDefine(q, o, conv);
-      c.defines.fetch_add(1, std::memory_order_relaxed);
+      ++lc.defines;
     }
     binds.insert(binds.end(), {kOpBind, n, o.id, 0});
   }
+  lc.AddTo(c);
   if (send && (!q.empty() || !binds.empty())) {
     q.insert(q.end(), binds.begin(), binds.end());
     c.binds_pushed.fetch_add(binds.size() / 4, std::memory_order_relaxed);
