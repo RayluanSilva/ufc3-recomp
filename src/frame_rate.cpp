@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 #include <rex/cvar.h>
@@ -30,6 +31,10 @@ REXCVAR_DEFINE_INT32(ufc3_fps, 60, "UFC3", "Game frame rate: 60 (the game's own)
 REXCVAR_DEFINE_BOOL(ufc3_fps_select60, true, "UFC3",
                     "30 fps mode: keep the game's 60 on fighter select and in the creator");
 
+REXCVAR_DEFINE_BOOL(ufc3_catch_up, true, "UFC3",
+                    "30 fps mode: a late frame is shown at once and the next one keeps its own time, so the game does not run slow");
+
+REX_EXTERN(__imp__sub_8237B6D0);
 REX_EXTERN(__imp__sub_82748C20);
 REX_EXTERN(__imp__sub_82748DC8);
 
@@ -63,6 +68,64 @@ void Snap(const uint8_t* base, uint32_t* to) {
   for (int i = 0; i < 6; ++i) to[i] = *reinterpret_cast<const uint32_t*>(base + 0x833C80B8u + kFields[i]);
 }
 
+// The presenter's display-timing pace follows the game's rate word (30 fps mode: every frame 2 cycles of a 60 Hz panel
+// instead of a 60 fps pace that the 30 fps frames only half fill - uneven frame times). 2026-12-08. From the set / restore
+// hooks at the change itself, and from SyncFrameRate for the writes without a call.
+void SyncPresentPace(const uint8_t* base) {
+  static std::mutex mutex;
+  static uint32_t paced = 0;
+  const uint32_t rate = Load32(base, kRate);
+  const uint32_t want = rate == 30 || rate == 25 || rate == 50 ? rate : 60;
+  std::lock_guard<std::mutex> lock(mutex);
+  if (want != paced && rex::cvar::SetFlagByName("present_target_fps", std::to_string(want))) {
+    paced = want;
+    REXLOG_INFO("[ufc3][fps] present pace {} fps (rate word {})", want, rate);
+  }
+}
+
+namespace ufc3 {
+std::atomic<uint32_t> g_flip_device{0};
+}
+
+// The D3D library's flip scheduler (0x8237B6D0, r3 = front buffer << 12 | interval << 8 | late threshold in % of a vblank;
+// runs at every present, GPU interrupt). Device fields: +16824 the vblank count, +16832 the vblank of the last flip. A flip is
+// due at last + interval. One that comes later than that waits for yet another vblank (past the threshold), and "last"
+// becomes the vblank it was shown at: the time lost is never made up. The engine steps a fixed 1/30 s per frame, so each
+// such frame is the game in slow motion (50 ms for a 33 ms step).
+// At interval 2 (the 30 fps mode) a late flip instead goes out at once (the panel's pacing puts it on a refresh), and
+// "last" stays at the time it was due, so the next one comes at its own time. At most 2 vblanks are made up; after a longer
+// stop (a load) the count starts over as in the original.
+REX_HOOK_RAW(sub_8237B6D0) {
+  constexpr uint32_t kVblanks = 16824, kLastFlip = 16832;
+  constexpr int32_t kMakeUp = 2, kStop = 6;
+  const uint32_t dev = ufc3::g_flip_device.load(std::memory_order_relaxed);
+  const uint32_t interval = (ctx.r3.u32 >> 8) & 0xF;
+  if (!dev || interval != 2 || REXCVAR_GET(ufc3_fps) != 30 || !REXCVAR_GET(ufc3_catch_up)) {
+    __imp__sub_8237B6D0(ctx, base);
+    return;
+  }
+  const uint32_t due = Load32(base, dev + kLastFlip) + interval;
+  const int32_t behind = int32_t(Load32(base, dev + kVblanks) - due);
+  const bool late = behind >= 0 && behind <= kStop;
+  if (late) ctx.r3.u64 = (ctx.r3.u32 & ~0xFFu) | 0x7Fu;  // the threshold above 100%: no wait for another vblank
+  __imp__sub_8237B6D0(ctx, base);
+  if (late) {
+    const uint32_t flipped = Load32(base, dev + kLastFlip);  // (a vblank may have come in between)
+    const uint32_t last = int32_t(flipped - due) > kMakeUp ? flipped - uint32_t(kMakeUp) : due;
+    // Only this function writes the field, and it runs on one thread.
+    *reinterpret_cast<uint32_t*>(base + dev + kLastFlip) = __builtin_bswap32(last);
+  }
+  static uint32_t flips = 0, caught = 0, stops = 0;  // (one thread)
+  caught += late && behind > 0 ? 1 : 0;
+  stops += behind > kStop ? 1 : 0;
+  static uint32_t just_late = 0;
+  just_late += late && behind == 0 ? 1 : 0;
+  if (++flips >= 1800) {
+    REXLOG_INFO("[ufc3][fps] flips {}: late by less than a vblank {}, by more {}, after a stop {}", flips, just_late, caught, stops);
+    flips = caught = stops = just_late = 0;
+  }
+}
+
 // set(rate)
 REX_HOOK_RAW(sub_82748C20) {
   if (REXCVAR_GET(ufc3_fps) == 30) {
@@ -81,6 +144,7 @@ REX_HOOK_RAW(sub_82748C20) {
     ctx.r3.u64 = to;
   }
   __imp__sub_82748C20(ctx, base);
+  SyncPresentPace(base);
 }
 
 // restore (30 -> 60). In 30 fps mode it instead makes the rate the screen's: 30 on most screens, the game's 60 on
@@ -105,17 +169,7 @@ namespace ufc3 {
 // set / restore call, so when the screen changes between them and the rest, write the fields set(60) / set(30) would.
 // Only between 30 and 60 (a 25 / 50 game is left alone); word stores, the game reads the block once per frame.
 void SyncFrameRate(uint8_t* base) {
-  // The presenter's display-timing pace follows the game's rate word (30 fps mode: every frame 2 cycles of a 60 Hz panel
-  // instead of a 60 fps pace that the 30 fps frames only half fill - uneven frame times). 2026-12-08.
-  {
-    static uint32_t paced = 0;
-    const uint32_t rate = Load32(base, kRate);
-    const uint32_t want = rate == 30 || rate == 25 || rate == 50 ? rate : 60;
-    if (want != paced && rex::cvar::SetFlagByName("present_target_fps", std::to_string(want))) {
-      paced = want;
-      REXLOG_INFO("[ufc3][fps] present pace {} fps (rate word {})", want, rate);
-    }
-  }
+  SyncPresentPace(base);
   if (REXCVAR_GET(ufc3_fps) != 30 || !g_snapped.load()) return;
   static int last = -1;
   const int want30 = Want30(base) ? 1 : 0;

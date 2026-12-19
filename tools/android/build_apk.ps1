@@ -1,4 +1,4 @@
-# Monta o APK (sem Gradle): javac + d8 (SDL + nossas classes), aapt2, libs, zipalign 16 KB, apksigner.
+﻿# Monta o APK (sem Gradle): javac + d8 (SDL + nossas classes), aapt2, libs, zipalign 16 KB, apksigner.
 #   powershell -File tools\android\build_apk.ps1 [-Install]
 param([switch]$Install, [int]$VersionCode = 0)
 $ErrorActionPreference = 'Continue'   # PS 5.1: stderr de ferramenta nativa nao pode virar erro fatal
@@ -39,7 +39,7 @@ Run 'javac' { & "$Jdk\bin\javac.exe" --release 11 -encoding UTF-8 -nowarn -class
 Run 'jar'   { & "$Jdk\bin\jar.exe" cf "$obj\classes.jar" -C "$obj\classes" . }
 if (Test-Path "$Root\android\assets") { Copy-Item "$Root\android\assets\*" "$obj\assets\" -Recurse -Force }  # a capa do launcher
 Copy-Item "$Root\LICENSE-wwe2k14-recomp.txt" "$obj\assets\" -ErrorAction SilentlyContinue
-Run 'd8'    { & "$BT\d8.bat" --release --min-api 28 --lib $Jar --output "$obj\dex" "$obj\classes.jar" }
+Run 'd8'    { & "$BT\d8.bat" --release --min-api 29 --lib $Jar --output "$obj\dex" "$obj\classes.jar" }
 
 # Icone: android\icon.png se existir, senao um gerado (fundo preto, "UFC 3" em vermelho).
 Add-Type -AssemblyName System.Drawing
@@ -60,7 +60,7 @@ foreach ($d in @(@('mdpi', 48), @('hdpi', 72), @('xhdpi', 96), @('xxhdpi', 144),
     $g.Dispose(); $bmp.Save("$obj\res\mipmap-$($d[0])\ic_launcher.png", [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
 }
 Run 'aapt2 compile' { & "$BT\aapt2.exe" compile --dir "$obj\res" -o "$obj\res.zip" }
-Run 'aapt2 link' { & "$BT\aapt2.exe" link --manifest "$Root\android\AndroidManifest.xml" -I $Jar --min-sdk-version 28 `
+Run 'aapt2 link' { & "$BT\aapt2.exe" link --manifest "$Root\android\AndroidManifest.xml" -I $Jar --min-sdk-version 29 `
     --target-sdk-version 36 --version-code "$VersionCode" --version-name "0.1.$VersionCode" -A "$obj\assets" -R "$obj\res.zip" `
     --auto-add-overlay --debug-mode -o "$obj\base.apk" }
 Copy-Item "$obj\dex\classes.dex" "$obj\zip\classes.dex"

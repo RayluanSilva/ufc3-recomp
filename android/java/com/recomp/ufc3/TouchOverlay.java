@@ -104,7 +104,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         this.vibrate = vibrate;
         this.standalone = standalone;
         toggle = standalone ? null : new PadToggle(context, this::onToggleTap);
-        painter = new CanvasPainter(context.getAssets());
+        painter = new CanvasPainter(context);
         perScreen = !standalone && context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getBoolean("touch_context", true);
         pad.setLayoutText(readLayout(context));
         setFocusable(false);
@@ -513,11 +513,11 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final RectF rect = new RectF();
         private final android.graphics.Rect src = new android.graphics.Rect();
-        private final android.content.res.AssetManager assets;
+        private final Context context;
         private android.graphics.Bitmap atlas;
         private boolean triedAtlas;
-        CanvasPainter(android.content.res.AssetManager assets) {
-            this.assets = assets;
+        CanvasPainter(Context context) {
+            this.context = context;
             paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setStrokeCap(Paint.Cap.ROUND);
@@ -541,12 +541,32 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             set(argb, false, stroke);
             canvas.drawLine(x0, y0, x1, y1, paint);
         }
-        // ufc3: assets/ufc_skin.png (4 columns of 320 x 320 cells), decoded on first use.
+        // The launcher's "Skin dos botões" (touch_skin). Every skin is one 1280 x 2560 picture: 4 columns of 320 x 320 cells
+        // (TouchPad's C_ numbers). "minha" = the player's own file, skin.png beside touch_layout.txt; one that is missing or
+        // of another size falls back to the classic art.
+        private android.graphics.Bitmap loadSkin() throws java.io.IOException {
+            String skin = context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getString("touch_skin", "classica");
+            if (skin.equals("minha")) {
+                String f = new File(layoutFile(context).getParentFile(), "skin.png").getPath();
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeFile(f, o);
+                if (o.outWidth == 1280 && o.outHeight == 2560) {
+                    android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(f);
+                    if (b != null) return b;
+                }
+                Log.w(TAG, "touch controls: " + f + " is " + o.outWidth + "x" + o.outHeight + ", not a 1280x2560 picture: classic skin");
+            }
+            try (java.io.InputStream in = context.getAssets().open(skin.equals("octogono") ? "ufc_skin_octogono.png" : "ufc_skin.png")) {
+                return android.graphics.BitmapFactory.decodeStream(in);
+            }
+        }
+        // Decoded on first use.
         @Override public boolean image(int cell, float cx, float cy, float ax, float ay, float k, float alpha) {
             if (!triedAtlas) {
                 triedAtlas = true;
-                try (java.io.InputStream in = assets.open("ufc_skin.png")) {
-                    atlas = android.graphics.BitmapFactory.decodeStream(in);
+                try {
+                    atlas = loadSkin();
                 } catch (Exception e) {
                     Log.w(TAG, "touch controls: no art (" + e + "), drawing them plain");
                 }

@@ -1,6 +1,8 @@
-# Compila libmain.so (o jogo recompilado + app) para Android arm64.
+﻿# Compila libmain.so (o jogo recompilado + app) para Android arm64.
 #   powershell -File tools\android\build_game_android.ps1 [-Jobs 3] [-Reconfigure]
 # PC com 8 GB de RAM: mantenha -Jobs baixo (3).
+# -Reconfigure refaz a configuração do zero (cmake --fresh): use ao mudar flags, API ou o perfil AutoFDO.
+# AutoFDO: se profiles\ufc3.afdo existir (tools\android\make_autofdo.py), o código é compilado com ele.
 param([int]$Jobs = 3, [switch]$Reconfigure)
 $ErrorActionPreference = 'Continue'
 $Root  = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -13,13 +15,18 @@ $log   = "$Root\out\android\game_build.log"
 $t0 = Get-Date
 "== game android $(Get-Date -Format 'yyyy-MM-dd HH:mm')" | Out-File $log
 if ($Reconfigure -or -not (Test-Path "$build\CMakeCache.txt")) {
-    $flags = "-march=armv8.2-a"
-    cmake -S $Root -B $build -G Ninja "-DCMAKE_MAKE_PROGRAM=$Tc\ninja\ninja.exe" `
+    # armv8.2-a: o APK roda em qualquer arm64 de API 29+; -mtune agenda o código para os núcleos Oryon (8 Elite)
+    # sem usar instruções que celulares mais antigos não têm.
+    $flags = "-march=armv8.2-a -mtune=oryon-1"
+    $afdo = "$Root\profiles\ufc3.afdo"
+    $afdoArg = ''; if (Test-Path $afdo) { $afdoArg = $afdo -replace '\\','/'; "AutoFDO: $afdo" | Tee-Object -FilePath $log -Append }
+    $fresh = @(); if (Test-Path "$build\CMakeCache.txt") { $fresh = @('--fresh') }
+    cmake @fresh -S $Root -B $build -G Ninja "-DCMAKE_MAKE_PROGRAM=$Tc\ninja\ninja.exe" `
         "-DCMAKE_TOOLCHAIN_FILE=$env:ANDROID_NDK_ROOT\build\cmake\android.toolchain.cmake" -DANDROID_ABI=arm64-v8a `
-        -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release `
+        -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release `
         "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
         "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_FIND_ROOT_PATH=$sdk" -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF `
-        "-DUFC3_PC_REXGLUE=$env:REXGLUE_FORK" *>&1 | Out-File $log -Append
+        "-DUFC3_PC_REXGLUE=$env:REXGLUE_FORK" "-DUFC3_AFDO_PROFILE=$afdoArg" *>&1 | Out-File $log -Append
     if ($LASTEXITCODE -ne 0) { "configure falhou ($LASTEXITCODE), log: $log"; Get-Content $log | Select-String 'CMake Error' -Context 0,4 | Select-Object -First 10; exit 1 }
 }
 # Render below 720p: the GPU-size readers of the device go to the real back buffer (see the script).

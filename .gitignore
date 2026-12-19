@@ -17,3 +17,9 @@ img.bin
 # Signing key: create your own locally (see README)
 *.jks
 *.keystore
+
+# Local artifacts: built APKs, key backups, Python caches, AutoFDO profiles (tools/android/make_autofdo.py rebuilds them)
+*.apk
+*.bak
+__pycache__/
+/profiles/

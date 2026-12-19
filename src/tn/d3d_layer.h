@@ -315,10 +315,20 @@ struct Record {
   }
   // RUN from a shadow in the device (guest big-endian words at `shadow`).
   void AddRunFromShadow(const uint8_t* base, uint32_t first, uint32_t shadow, uint32_t count) {
-    item_at.push_back(uint32_t(w.size()));
-    w.push_back((1u << 28) | count);
-    w.push_back(first);
-    for (uint32_t i = 0; i < count; ++i) w.push_back(Ld32(base, shadow + 4 * i));
+    // (ufc3 perf 2026-12-19: one resize and a swapped block copy instead of a push_back and an address translation per word - 0.75% of the
+    // process in the TN fight profile. The run is a slice of the device's register shadow: one contiguous block, one translation.)
+    const size_t at = w.size();
+    item_at.push_back(uint32_t(at));
+    w.resize(at + 2 + count);
+    uint32_t* d = w.data() + at;
+    d[0] = (1u << 28) | count;
+    d[1] = first;
+    const uint8_t* src = base + shadow + ::rex::memory::detail::PhysicalHostOffset(shadow);
+    for (uint32_t i = 0; i < count; ++i) {
+      uint32_t be;
+      std::memcpy(&be, src + 4 * i, 4);
+      d[2 + i] = std::byteswap(be);
+    }
     ++runs;
     run_registers += count;
   }

@@ -356,6 +356,9 @@ public class LauncherActivity extends Activity {
                 new String[] {"Automático", "Sempre", "Desligado"}, new String[] {"0", "1", "2"}, "0");
         note("Um controle de Xbox desenhado sobre o jogo: analógicos, direcional, A B X Y, bumpers, gatilhos, clique dos analógicos e Start / Back no alto.");
         section("APARÊNCIA");
+        choice("Skin dos botões", "Octógono UFC = botões em octógono com um ícone de MMA para cada golpe. Minha imagem = o arquivo skin.png "
+                + "(1280 x 2560, no formato das outras skins) na pasta Android/data/com.recomp.ufc3/files. Vale com \"Botões por tela\" ligado.",
+                "touch_skin", new String[] {"Clássica", "Octógono UFC", "Minha imagem"}, new String[] {"classica", "octogono", "minha"}, "classica");
         slider("Tamanho", "touch_size", 50, 150, 100);
         slider("Opacidade", "touch_opacity", 20, 100, 70);
         toggle("Vibrar ao tocar", "Uma vibração curta a cada botão.", "touch_vibrate", true);

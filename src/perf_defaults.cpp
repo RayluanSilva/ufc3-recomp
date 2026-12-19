@@ -66,6 +66,10 @@ constexpr Flag kPerfDefaults[] = {
     {"vulkan_deferred_descriptor_writes", "true"},
     {"vulkan_submit_on_wait", "true"},
     {"vulkan_reuse_texture_bindings", "true"},
+    // 2026-12-19: ~520 of ~1480 texture set lookups a frame wrote a new set (190 layout, 313 generation misses,
+    // [s6][CP5]); keep 8 recent sets per stage and match the rest by content (see the cvars in the SDK).
+    {"vulkan_reuse_texture_bindings_ways", "8"},
+    {"vulkan_reuse_texture_bindings_content", "true"},
     {"vulkan_async_swap", "true"},
     {"vulkan_repeat_owned_without_layout", "true"},
     {"gpu_fast_clear", "true"},
@@ -101,6 +105,15 @@ constexpr Flag kPerfDefaults[] = {
     // The fight's vertex ring (a 3 MB block rewritten ~20 pages a frame, run 022): a region that takes many write faults over many pages
     // goes unwatched (hashed at each request) - no access violation and VirtualProtect pair per write.
     {"gpu_hot_regions", "512"},
+    // (2026-12-19) Pages written every frame (vertex data where a texture once was): ~183 a frame were refused as hot only
+    // because a texture had EVER watched them, so each paid a fault and a re-arm (95% of the command thread's mprotect).
+    // Hot after 2 frames running, refused only while a watch is linked on them now (SDK HotPagesFrameEndOnly: works with
+    // clear_memory_page_state=false).
+    {"gpu_hot_pages_frames", "2"},
+    // 2026-12-19: pages firing every 2nd-3rd frame (the 0x14D00000 block) count too. Check [s7][PROTECT] faults vs
+    // "MakeRangeValid calls with hot pages" in [s95][HOTPAGES] after a fight; 0 turns it off.
+    {"gpu_hot_pages_gap", "2"},
+    {"gpu_hot_pages_live_watch", "true"},
     // Loads that rewrite the whole image (~11 a frame) start from the undefined layout: no preserve of old contents.
     {"vulkan_texture_load_discard_old", "true"},
 };
@@ -225,7 +238,7 @@ void ApplyPerfDefaults() {
   // So under TRUE NATIVE the debug-skip options below are left out (logged).
   const bool tn = rex::cvar::GetFlagByName("ufc3_d3d_owned") == "true";
   if (tn && (REXCVAR_GET(ufc3_fix_ground_dark) || !REXCVAR_GET(ufc3_shadows))) {
-    REXLOG_WARN("[ufc3] TRUE NATIVE on: shadows off / ground-dark skip ignored (the debug shader skip turns the typed path off)");
+    REXLOG_WARN("[ufc3] TRUE NATIVE on: ground-dark skip ignored, shadows off = shadow maps once every 4 frames (gpu_shadow_rate_div; the debug shader skip turns the typed path off)");
   }
   // Off by default (the user asked for every shader on): vertex shader 46637FEB5DBCA2B1 (pixel shader 0F97AF10714F6B0D,
   // 2 draws a frame), picked in live tests for the fighters going dark on the ground; not confirmed.

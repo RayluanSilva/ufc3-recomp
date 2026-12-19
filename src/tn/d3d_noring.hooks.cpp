@@ -8,6 +8,10 @@
 #include "owner_timing.h"  // UFC: the four owner_timing answers as `return false` stubs (src/tn\owner_timing.h)
 
 //@ hook_units: mark replaces=1 wrap=1 lines=256
+namespace ufc3 {
+extern std::atomic<uint32_t> g_flip_device;  // frame_rate.cpp
+}
+
 namespace wwe2k14::d3d_noring {
 // Ring submit 0x8236F808 (r3 device, r4 an array of {size | flags << 24, address} pairs, r5 the count): with the queue on, the pieces
 // go to the queue; nothing is written to the ring, no WPTR (so the library's ring-space wait, reason 1, is never reached).
@@ -100,6 +104,7 @@ REX_HOOK_RAW(sub_82370068) {
 REX_HOOK_RAW(sub_8237B930) {
   if (wwe2k14::owner_timing::Flip(ctx, base)) return;
   const uint32_t dev = ctx.r3.u32, flag = ctx.r4.u32;
+  ufc3::g_flip_device.store(dev, std::memory_order_relaxed);  // (frame_rate.cpp: the flip scheduler's catch-up)
   if (!t_original_depth) {
     TickTransition(ctx, base, dev);
     CensusMaybe();

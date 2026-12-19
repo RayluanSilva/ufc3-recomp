@@ -37,6 +37,7 @@
 
 REXCVAR_DECLARE(bool, ufc3_d3d_owned);
 REXCVAR_DECLARE(int32_t, ufc3_render_height);
+REXCVAR_DECLARE(bool, ufc3_shadows);  // (perf_defaults.cpp)
 
 namespace ufc3::d3d_owned {
 
@@ -107,9 +108,16 @@ inline void ApplyGameConstants() {
   // The safety net for every other case: a colour copy of the pending pass about to be dropped is written into its texture's memory from our
   // image instead (a texture of unwritten / stale bytes was every one of these glitches: result-screen garbage, the black head).
   SetIfDefault("gpu_owned_drop_writeback", "true");
+  // ... and every other colour copy too (2026-12-19): the arena replay screens (an old fighter picture instead of the replay), the purple
+  // crowd / seats and the broken textures were textures the game read from memory a GPU-only copy never wrote.
+  SetIfDefault("gpu_owned_copy_wb_all", "true");
   SetIfDefault("gpu_shadow_half_rate", "true");
   SetIfDefault("gpu_shadow_half_rate_ps", "A4A965C189287B99");
   SetIfDefault("gpu_shadow_half_rate_pitches", "560,280");
+  // The launcher's "shadows off" cannot skip the maps under TRUE NATIVE (the debug shader skip turns the typed path off; perf_defaults.cpp), and a
+  // map never drawn would leave its readers unwritten memory. So it lowers their rate instead: once every 4 frames (2026-12-19; ~1.5 ms of a
+  // fight frame at half rate -> ~0.75 ms), the frames between reusing the last map - the proven half-rate path.
+  if (!REXCVAR_GET(ufc3_shadows)) SetIfDefault("gpu_shadow_rate_div", "4");
   // Dynamic resolution (gpu_native_owned_draw_ratio, frame_stats.cpp's controller): the scene pass it scales is the back buffer's size,
   // the launcher's render height (render_size.cpp: 848 x 480 at 480p), not 2K14's 1280 x 720.
   if (const int32_t h = REXCVAR_GET(ufc3_render_height); h >= 144 && h < 720) {
@@ -222,6 +230,12 @@ inline void Apply() {
       {"gpu_native_vertex_input", "2"},
       {"gpu_native_index_no_restart", "true"},
       {"gpu_native_index_stitch", "true"},
+      // ufc3 perf (2026-12-19): IndexPool::MarkOverlapping walked every entry at each watched write (0.6% of the process, the game's render
+      // thread, TN fight profile); 64 KiB page buckets find the same entries (SDK Session 95; marks identical, init-only).
+      {"gpu_native_index_pool_buckets", "true"},
+      // ufc3 perf (2026-12-19, TN fight profile): the command thread's idle loop yielded 500 times before waiting on its event, every time the
+      // queue ran dry (sched_yield 1.6% of the process); the no-ring wake (sync events) signals that wait, so 32 yields are enough.
+      {"gpu_cp_idle_spin", "32"},
       {"gpu_d3d_draw_record", "1"},
       {"gpu_owned_restore_skip", "5"},
       {"gpu_d3d_inline_merge", "true"},
