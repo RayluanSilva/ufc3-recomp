@@ -39,10 +39,11 @@ std::atomic<int> g_set{kSetMenu};
 
 uint32_t Load32(const uint8_t* base, uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + a)); }
 
-// The match modes: 6C a fight, 70 the training arena (2026-12-14 logs: creator -> 62 / 6A -> 70, then phase 8 / 9 and the pause
-// flag like 6C; 2026-12-19 the user: no buttons in the training arena). Every mode from 6C up is taken as a match (the menus,
-// select and the creator are below 0x60; 62-6A only show while loading, phase A).
-bool MatchMode(uint32_t mode) { return mode >= 0x6C && mode < 0x80; }
+// The match modes: 6C a fight; the training arena is 66 from fighter select (2026-12-19 phone log 004: 58 -> 5A -> 66, phase 8,
+// the pause flag like 6C) and 70 from the creator (2026-12-14 logs: 5C -> 62 / 6A -> 70, phase 8 / 9). Every mode from 60 up is
+// taken as a match: the menus, select, venue select and the creator are below 0x60, and the modes a fight only passes through
+// while loading (62, 66, 68, 6A) do so in phase A, the cinematics set (no buttons) either way.
+bool MatchMode(uint32_t mode) { return mode >= 0x60 && mode < 0x80; }
 
 int SetFor(uint32_t mode, uint32_t paused, uint32_t phase) {
   if (MatchMode(mode)) mode = 0x6C;
