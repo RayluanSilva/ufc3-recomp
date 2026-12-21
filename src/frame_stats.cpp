@@ -23,6 +23,8 @@
 #include <rex/logging.h>
 #include <rex/perf/frame_events.h>
 
+#include "native_fn.h"
+
 #if defined(__ANDROID__)
 #include <dirent.h>
 #include <dlfcn.h>
@@ -248,6 +250,9 @@ void Run() {
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     const auto now = clock::now();
+#if defined(__ANDROID__)
+    ufc3::native_fn::RefreshModes();  // native functions: a live cvar change reaches the hooks within 250 ms
+#endif
     const uint64_t presents = ev.presents.load(std::memory_order_acquire);
     // 1 s window over the last 4 samples
     const int oldest = slot;
