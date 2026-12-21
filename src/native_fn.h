@@ -30,6 +30,9 @@
 //   };
 //   UFC3_NATIVE_FN(sub_82xxxxxx, Foo)
 //
+// ufc3 (2026-12-21): a spec may also have VerifyEligible(ctx, base): false = verify runs the original alone for that call
+// (for functions that call other guest code with side effects, such as listener callbacks, which verify would run twice).
+//
 // Session 95: a spec may also have Lean(ctx, base) (and kLeanRegs): the same results in guest memory and the registers
 // callers read, without the volatile-register and dead-stack leftovers the strict-clean Native() reproduces (those made
 // the natives slower than the recompiled code in real use, Session 66). Modes lean | verifylean, or --ufc3_nf_lean
@@ -368,6 +371,12 @@ void DispatchMode(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, 
     }
 #endif
     return;
+  }
+  if constexpr (requires(PPCContext& c, uint8_t* b) { Spec::VerifyEligible(c, b); }) {
+    if (!Spec::VerifyEligible(ctx, base)) {
+      original(ctx, base);
+      return;
+    }
   }
   Stats& st = StatsOf<Spec>();
   st.calls.fetch_add(1, std::memory_order_relaxed);

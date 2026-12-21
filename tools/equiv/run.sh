@@ -1,7 +1,7 @@
 #!/bin/bash
 # Offline equivalence checks of the native functions (src/nf): each one runs the generated original and the native version side
 # by side on random inputs, as a plain binary on the phone over adb (the game is not started).
-# usage (from the repo root, Git Bash): tools/equiv/run.sh [euler|anim|blend ...]   (default: all)
+# usage (from the repo root, Git Bash): tools/equiv/run.sh [euler|anim|blend|bone ...]   (default: all)
 set -e
 ROOT=$(cygpath -m "$(pwd)"); OUT="$ROOT/out/equiv"; mkdir -p "$OUT/nf"
 NDK="$LOCALAPPDATA/Android/Sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin"
@@ -12,17 +12,19 @@ cp src/nf/*.h "$OUT/nf/"; cp tools/equiv/native_fn.h tools/equiv/equiv_*.cpp "$O
 python -I tools/equiv/extract.py out/equiv orig_sub_82235F58 sub_82235F58=orig_sub_82235F58
 python -I tools/equiv/extract.py out/equiv orig_anim sub_82236550=orig_sub_82236550 sub_82235F58 __savegprlr_21 __restgprlr_21 __savefpr_25 __restfpr_25
 python -I tools/equiv/extract.py out/equiv orig_blend sub_822376C8=orig_sub_822376C8 sub_82235F58 sub_827A4488 sub_8238EAE8 __savegprlr_16 __restgprlr_16 __savefpr_20 __restfpr_20
-for t in ${@:-euler anim blend}; do
+python -I tools/equiv/extract.py out/equiv orig_bone sub_82D592C8=orig_sub_82D592C8 sub_8228DCF8 sub_82221EA8 __savegprlr_26 __restgprlr_26 __savefpr_14 __restfpr_14
+for t in ${@:-euler anim blend bone}; do
   "$NDK/clang++.exe" --target=aarch64-none-linux-android29 -O3 -march=armv8.2-a -ffp-contract=off -std=gnu++23 \
     -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL -I"$OUT" -I"$ROOT/generated/default" -isystem "$INC" -static-libstdc++ \
     "$OUT/equiv_$t.cpp" -o "$OUT/equiv_$t"
   "$ADB" push "$OUT/equiv_$t" /data/local/tmp/ >/dev/null
   "$ADB" shell "chmod 755 /data/local/tmp/equiv_$t"
 done
-for t in ${@:-euler anim blend}; do
+for t in ${@:-euler anim blend bone}; do
   case $t in
     euler) "$ADB" shell "cd /data/local/tmp; timeout 300 ./equiv_euler 1000000 1 real | tail -3; timeout 300 ./equiv_euler 1000000 2 | tail -1" ;;
     anim)  "$ADB" shell "cd /data/local/tmp; timeout 300 ./equiv_anim 6000 1 | tail -3" ;;
+    bone)  "$ADB" shell "cd /data/local/tmp; timeout 300 ./equiv_bone 20000 1 | tail -6; timeout 300 ./equiv_bone 20000 2 | tail -1" ;;
     blend) "$ADB" shell "cd /data/local/tmp; timeout 300 ./equiv_blend 20000 1 | tail -6; timeout 300 ./equiv_blend 20000 2 | tail -1" ;;
   esac
 done
