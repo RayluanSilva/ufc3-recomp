@@ -94,13 +94,15 @@ int main(int argc, char** argv) {
     PPCContext a{};
     a.r1.u64 = kStack; a.r3.u64 = r3; a.r4.u64 = r4; a.r5.u64 = r5;
     PPCContext b = a;
-    if (flush) a.fpscr.enableFlushMode(); else a.fpscr.disableFlushMode();
+    a.fpscr.InitHost();  // the host word itself (the conditional forms trust the cached csr)
+    if (flush) a.fpscr.enableFlushModeUnconditional(); else a.fpscr.disableFlushModeUnconditional();
     orig_sub_82235F58(a, g_base);
     std::memcpy(out_orig, g_base + kWin, kWinSize);
     const uint32_t fp_a = a.fpscr.csr;
 
     std::memcpy(g_base + kWin, start, kWinSize);
-    if (flush) b.fpscr.enableFlushMode(); else b.fpscr.disableFlushMode();
+    b.fpscr.InitHost();  // the host word itself (the conditional forms trust the cached csr)
+    if (flush) b.fpscr.enableFlushModeUnconditional(); else b.fpscr.disableFlushModeUnconditional();
     Run(b, g_base);
     const uint32_t fp_b = b.fpscr.csr;
 

@@ -136,12 +136,14 @@ int main(int argc, char** argv) {
     const uint32_t out0 = a.r5.u32;
     std::memcpy(start, g_base + W, kSize);
     const bool flush = R() & 1;
-    if (flush) a.fpscr.enableFlushMode(); else a.fpscr.disableFlushMode();
+    a.fpscr.InitHost();  // the host word itself (the conditional forms trust the cached csr)
+    if (flush) a.fpscr.enableFlushModeUnconditional(); else a.fpscr.disableFlushModeUnconditional();
     orig_sub_822376C8(a, g_base);
     const uint32_t fp_a = a.fpscr.csr;
     std::memcpy(out_orig, g_base + W, kSize);
     std::memcpy(g_base + W, start, kSize);
-    if (flush) b.fpscr.enableFlushMode(); else b.fpscr.disableFlushMode();
+    b.fpscr.InitHost();  // the host word itself (the conditional forms trust the cached csr)
+    if (flush) b.fpscr.enableFlushModeUnconditional(); else b.fpscr.disableFlushModeUnconditional();
     if (!B::Run(b, g_base)) {
       ++fallback;
       orig_sub_822376C8(b, g_base);
