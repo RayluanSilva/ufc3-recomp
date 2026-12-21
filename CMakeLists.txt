@@ -23,6 +23,8 @@ set(UFC3_SOURCES
     src/screen_navi.cpp
     src/native_fn.cpp  # native function factory + verify mode (wwe2k14-recomp native_fn.h)
     src/nf/memcpy_fwd.hooks.cpp  # native memcpy sub_82EFCAC0
+    src/nf/mat4_mul.hooks.cpp  # native 4x4 matrix product sub_82221EA8
+    src/nf/memcpy_vmx.hooks.cpp  # native vector memcpy sub_823C81F8
     # TRUE NATIVE: the D3D-layer stack ported from wwe2k14-recomp (src/tn/PORT_*.md), off unless ufc3_d3d_owned
     src/tn/cvars_draw.cpp
     src/tn/cvars_copy.cpp
