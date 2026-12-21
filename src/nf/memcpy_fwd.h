@@ -21,7 +21,7 @@
 // The volatile r0 / r4 .. r12 are set to what the original leaves (Leftovers() below, checked against the recompiled
 // function over random inputs).
 //
-// --ufc3_nf_memcpy_fwd = off | verify | on (default verify: a full run proves it before "on"; live), or the global --ufc3_nf_all.
+// --ufc3_nf_memcpy_fwd = off | verify | on (default on since run ufc3_001 of 2026-12-21; live), or the global --ufc3_nf_all.
 
 #pragma once
 
