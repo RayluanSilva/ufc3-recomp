@@ -97,8 +97,8 @@ inline void Rotation(uint8_t* base, const K& k, uint32_t rec, uint32_t sub, uint
   StoreF(base, sp + 84, Wrap(vy, k.k30, k.k29, k.k31));
   StoreF(base, sp + 88, Wrap(vz, k.k30, k.k29, k.k31));
 }
-// The translation of a record plus the base pose's (at pose + 0 / 4 / 8) into the frame at sp + 208.
-inline void Translation(uint8_t* base, const K& k, uint32_t rec, uint32_t sub, uint32_t pose, uint32_t sp) {
+// The translation of a record plus the base pose's (at pose + 0 / 4 / 8) into dst (here the frame's sp + 208).
+inline void Translation(uint8_t* base, const K& k, uint32_t rec, uint32_t sub, uint32_t pose, uint32_t dst) {
   const double x0 = Frsp(S8(base, rec)), x = Frsp(S8(base, rec + 1 + sub));
   const double y0 = Frsp(S8(base, rec + 5)), y = Frsp(S8(base, rec + 6 + sub));
   const double z0 = Frsp(S8(base, rec + 10)), z = Frsp(S8(base, rec + 11 + sub));
@@ -108,9 +108,9 @@ inline void Translation(uint8_t* base, const K& k, uint32_t rec, uint32_t sub, u
   const double ty = Fmas(y, m, Muls(y0, k.k26));
   const double tx = Fmas(x, m, Muls(x0, k.k26));
   const double tz = Fmas(z, m, Muls(z0, k.k26));
-  StoreF(base, sp + 212, double(float(py + ty)));
-  StoreF(base, sp + 208, double(float(px + tx)));
-  StoreF(base, sp + 216, double(float(pz + tz)));
+  StoreF(base, dst + 4, double(float(py + ty)));
+  StoreF(base, dst, double(float(px + tx)));
+  StoreF(base, dst + 8, double(float(pz + tz)));
 }
 
 inline void Run(PPCContext& ctx, uint8_t* base) {
@@ -143,7 +143,7 @@ inline void Run(PPCContext& ctx, uint8_t* base) {
       Rotation(base, k, U32(base, c + 700) + (idx << 4), sub, sp);
       const uint32_t h2 = S16(base, c + 502 + 4 * i);
       const uint32_t idx2 = U8(base, c + 2 * i + 1) == 1 ? h2 : key + h2;
-      Translation(base, k, U32(base, c + 704) + (idx2 << 4), sub, pose + 16 + 80 * i, sp);
+      Translation(base, k, U32(base, c + 704) + (idx2 << 4), sub, pose + 16 + 80 * i, sp + 208);
       nf_euler_mat4::RunAt(base, sp + 80, sp + 208, out);
       out += 64;
       if (!(int32_t(i + 1) < int32_t(U32(base, c + 736)))) break;
@@ -166,7 +166,7 @@ inline void Run(PPCContext& ctx, uint8_t* base) {
     Rotation(base, k, U32(base, c + 700) + (idx << 4), sub, sp);
     uint32_t rec2 = U32(base, c + 8 * (ub + 13));
     if (U8(base, c + 2 * ub + 1) != 1) rec2 += key << 4;
-    Translation(base, k, rec2, sub, pose + 80 * ub + 16, sp);
+    Translation(base, k, rec2, sub, pose + 80 * ub + 16, sp + 208);
     nf_euler_mat4::RunAt(base, sp + 80, sp + 208, out);
   }
 }

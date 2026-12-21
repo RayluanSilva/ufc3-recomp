@@ -27,6 +27,7 @@ set(UFC3_SOURCES
     src/nf/memcpy_vmx.hooks.cpp  # native vector memcpy sub_823C81F8
     src/nf/euler_mat4.hooks.cpp  # native Euler angles -> matrix sub_82235F58 (animation)
     src/nf/anim_sample.hooks.cpp  # native animation sampler sub_82236550
+    src/nf/anim_blend.hooks.cpp  # native blended animation sampler sub_822376C8
     # TRUE NATIVE: the D3D-layer stack ported from wwe2k14-recomp (src/tn/PORT_*.md), off unless ufc3_d3d_owned
     src/tn/cvars_draw.cpp
     src/tn/cvars_copy.cpp
