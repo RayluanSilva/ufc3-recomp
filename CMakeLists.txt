@@ -40,6 +40,12 @@ set(UFC3_SOURCES
     src/nf/spring_step.hooks.cpp  # native spring grid object step sub_82DD6BA0 + box test sub_82CFCE78
     src/nf/small_vmx.hooks.cpp  # native point transform sub_8273FC90 + vertex shader constants sub_82371440
     src/nf/ak_dsp.hooks.cpp  # native Vorbis inverse MDCT sub_82F9EFB8 + mono int16 resampler sub_82F73420 (audio)
+    src/nf/phys_solve_a.hooks.cpp  # native physics constraint solver sub_830C33D0
+    src/nf/phys_solve_b.hooks.cpp  # native physics constraint builder sub_830CD1A8
+    src/nf/aabb_batch.hooks.cpp  # native batch update of the physics entities' quantized boxes sub_825C5C70
+    src/nf/sweep_cast.hooks.cpp  # native sweep-and-prune ray cast sub_830B8C38
+    src/nf/draw_item_build.hooks.cpp  # native draw packet builder sub_8276E778
+    src/nf/render_cmd.hooks.cpp  # native render command list sub_82767DE0 + display list sub_8278B588
     # TRUE NATIVE: the D3D-layer stack ported from wwe2k14-recomp (src/tn/PORT_*.md), off unless ufc3_d3d_owned
     src/tn/cvars_draw.cpp
     src/tn/cvars_copy.cpp
