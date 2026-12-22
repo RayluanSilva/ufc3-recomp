@@ -25,6 +25,10 @@
 // <files>/g_<tag>.bin, for finding more screen variables by comparing dumps taken on different screens.
 REXCVAR_DEFINE_STRING(ufc3_dump_globals, "", "UFC3", "Diagnostic: dump the game's globals to files/g_<tag>.bin");
 
+// Diagnostic (the purple seats and the wrong replay screens, TRUE NATIVE only): in a match, one frame traced (SDK gpu_tex_trace: draws,
+// textures, picture) every 2 s of the cinematics and the result, and every 6 s of the fight.
+REXCVAR_DEFINE_INT32(ufc3_tex_trace_auto, 0, "UFC3", "Diagnostic: the most frames to trace by themselves in the matches of this run (0 = off)");
+
 namespace ufc3 {
 void SyncFrameRate(uint8_t* base);  // frame_rate.cpp
 void SyncShadows(const uint8_t* base);  // perf_defaults.cpp
@@ -74,6 +78,17 @@ bool OnFighterSelect(const uint8_t* base) {
 
 int CurrentTouchSet() { return g_set.load(std::memory_order_relaxed); }
 
+// Every 250 ms. A trace waits for nothing: the SDK writes it on the next frame.
+void AutoTexTrace(uint32_t mode, uint32_t paused, uint32_t phase) {
+  static int done = 0, wait = 0;
+  if (done >= REXCVAR_GET(ufc3_tex_trace_auto) || !MatchMode(mode) || paused == 1 || !InMatchPhase(phase)) return;
+  if (wait-- > 0) return;
+  wait = phase == 0xA || phase == 0xB ? 7 : 23;
+  ++done;
+  rex::cvar::SetFlagByName("gpu_tex_trace", std::to_string(done));
+  REXLOG_WARN("[ufc3][tex-trace] {} asked: mode {:X} phase {:X}", done, mode, phase);  // (warn: kept with log_level=warn)
+}
+
 void PollNavi() {
   auto* ks = REX_KERNEL_STATE();
   if (!ks || !ks->memory()) return;
@@ -102,6 +117,7 @@ void PollNavi() {
     }
   }
   const uint32_t mode = Load32(base, kMode), paused = Load32(base, kPaused), phase = Load32(base, kMatchPhase);
+  AutoTexTrace(mode, paused, phase);
   static uint32_t last_mode = ~0u, last_paused = ~0u, last_phase = ~0u;
   const int set = SetFor(mode, paused, phase);
   if (mode != last_mode || paused != last_paused || phase != last_phase) {

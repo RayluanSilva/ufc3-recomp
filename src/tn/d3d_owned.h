@@ -141,6 +141,13 @@ inline void ApplyGameConstants() {
   SetIfDefault("gpu_owned_depth_copy_unorm", "true");
   SetIfDefault("gpu_owned_wb_565", "true");
   SetIfDefault("gpu_owned_colourless_resume", "true");
+  // (presentation: the full-screen depth / stencil-only draw after a depth clear, held by no pass, was dropped - a pass gets that depth, cleared as the
+  // depth start rules do, and the draw joins it. Hot-reloadable: off live to compare.)
+  SetIfDefault("gpu_owned_colourless_depth_start", "true");
+  // (run ufc3_006: the dropped ones had clears held for their depth (begin those clears' pass and join it) or a record holding the depth that the resume
+  // skipped only because clears were held for another surface.)
+  SetIfDefault("gpu_owned_colourless_held_start", "true");
+  SetIfDefault("gpu_owned_colourless_resume_held", "true");
   // Batch 7 (run_tn11): strip faces of cubes we derive are also written into memory (the fighters' 64x64 tiles read as 2D - the shorts swap);
   // a screen-wide draw whose pipeline is still being made waits for it instead of being skipped (a skipped composite = a black frame).
   SetIfDefault("gpu_owned_cube_derived_writeback", "true");
