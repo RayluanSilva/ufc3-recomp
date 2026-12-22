@@ -28,6 +28,7 @@ set(UFC3_SOURCES
     src/gpu_wait.cpp
     src/render_size.cpp
     src/screen_navi.cpp
+    src/mod_text.cpp  # a mod's texts in the game's language
     src/native_fn.cpp  # native function factory + verify mode (wwe2k14-recomp native_fn.h)
     src/nf/memcpy_fwd.hooks.cpp  # native memcpy sub_82EFCAC0
     src/nf/mat4_mul.hooks.cpp  # native 4x4 matrix product sub_82221EA8
@@ -80,7 +81,7 @@ endif()
 rexglue_setup_target(ufc3)
 
 if(UFC3_REBORN)
-    target_sources(ufc3 PRIVATE src/mod_image.cpp src/mod_text.cpp src/mod_cache.cpp)
+    target_sources(ufc3 PRIVATE src/mod_image.cpp src/mod_cache.cpp)
     target_compile_definitions(ufc3 PRIVATE UFC3_REBORN=1
         "UFC3_REBORN_DELTA=\"${CMAKE_CURRENT_SOURCE_DIR}/generated/reborn/reborn_delta.bin\"")
     set_source_files_properties(src/mod_image.cpp PROPERTIES

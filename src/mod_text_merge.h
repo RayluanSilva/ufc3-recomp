@@ -52,6 +52,24 @@ struct Table {
   }
 };
 
+// Which English texts a mod changed: the ones that differ from the original game's, unless the mod changed the language's too.
+struct Changes {
+  const Table &en, &lang, &original_en, &original_lang;
+
+  static bool Same(const Table& a, uint32_t ta, const Table& b, uint32_t tb) {
+    const uint32_t n = a.Length(ta);
+    return n == b.Length(tb) && !std::memcmp(a.file.data() + 0x20 + ta, b.file.data() + 0x20 + tb, n);
+  }
+  static bool Same(const Table& a, const Table& b, uint64_t key) {
+    const auto x = a.texts.find(key), y = b.texts.find(key);
+    return x != a.texts.end() && y != b.texts.end() && Same(a, x->second, b, y->second);
+  }
+  bool operator()(uint64_t key) const {
+    if (!original_en.ok || !original_lang.ok || !original_en.texts.count(key)) return false;
+    return !Same(en, original_en, key) && Same(lang, original_lang, key);
+  }
+};
+
 // The mod's English table with every text the language has, except where keep_english(key): the ids the language does not have and
 // those it names wrongly stay English. The entries keep their places, so the POF0 list stays right; the language's texts go where
 // the replaced English ones were, and what does not fit goes after them (the game loads the file whole: it should not grow much).

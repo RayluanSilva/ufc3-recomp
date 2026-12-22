@@ -43,6 +43,8 @@ gerado a partir do executável. Para usar, você precisa da sua própria cópia 
 8. Opcional, mod Undisputed Reborn 1.2 (aba MODS do launcher; os arquivos do mod não estão aqui): com a pasta do mod e os
    `*.patch.toml` dele, rode `python -I tools/reborn/prepare.py <pasta do mod> <pasta dos patches>`, depois
    `build_game_android.ps1 -Reborn` e `build_apk.ps1`. O APK leva as duas bibliotecas e o launcher escolhe qual usar.
+   Sem recompilar nada, a aba MODS também aceita mods só de arquivos: a pasta completa do jogo com o `default.xex` original,
+   ou só os arquivos trocados (uma pasta `DAT`), que ela junta ao jogo extraído por atalhos, sem copiar.
 
 Requer Android 10 (API 29) ou mais novo, arm64.
 

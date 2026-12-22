@@ -84,8 +84,14 @@ public class LauncherActivity extends Activity {
     File gameDir() { return new File(files(), "game"); }
     File dlcDir() { return new File(files(), "dlc"); }
     // The mod's saves are its own (its roster does not fit the original game's); SAVES shows the ones of what JOGAR starts.
-    File userDir() { return new File(files(), modOn() ? "user_reborn" : "user"); }
-    File snapDir() { return new File(files(), modOn() ? "snapshots_reborn" : "snapshots"); }
+    File userDir() { return new File(files(), "user" + saveSuffix()); }
+    File snapDir() { return new File(files(), "snapshots" + saveSuffix()); }
+    // A mod of files on the original's code: its own saves too, unless the player shares them (a texture mod changes nothing there).
+    private String saveSuffix() {
+        if (!modOn()) return "";
+        if (modKind().equals(ModFolder.REBORN)) return "_reborn";
+        return prefs.getBoolean("mod_share_saves", false) ? "" : "_mod";
+    }
     File modsDir() { return new File(files(), "mods"); }  // for copies by USB
 
     // ---------------------------------------------------------------- life cycle
@@ -256,13 +262,13 @@ public class LauncherActivity extends Activity {
     private void refreshStatus() {
         if (status == null) return;
         String s;
-        if (modOn()) s = modReady() ? "Mod ligado: " + ModFolder.VERSION : "Mod ligado, mas a pasta dele não está acessível (MODS)";
+        if (modOn()) s = modReady() ? "Mod ligado: " + modName() : "Mod ligado, mas a pasta dele não está acessível (MODS)";
         else if (extracted()) s = "Arquivos do jogo: pasta extraída";
         else if (gameUri() != null) s = "Arquivos do jogo: " + prefs.getString("game_name", "arquivo escolhido");
         else if (gameIso() != null) s = "Arquivos do jogo: " + gameIso().getName() + " (USB)";
         else s = "Escolha os arquivos do jogo para jogar";
         int dlc = dlcPacks().size() - offSet().size();
-        if (!modOn() && prefs.getBoolean("dlc", true) && dlc > 0) s += "  ·  DLC: " + dlc + " pacote(s)";
+        if (!(modOn() && modKind().equals(ModFolder.REBORN)) && prefs.getBoolean("dlc", true) && dlc > 0) s += "  ·  DLC: " + dlc + " pacote(s)";
         status.setText(s);
     }
 
@@ -512,8 +518,11 @@ public class LauncherActivity extends Activity {
     // ---------------------------------------------------------------- MODS (ModFolder.java, src/mod_image.cpp)
     private boolean modBuilt() { return new File(getApplicationInfo().nativeLibraryDir, "lib" + ModFolder.LIBRARY + ".so").isFile(); }
     private String modPath() { return prefs.getString("mod_path", ""); }
-    boolean modOn() { return prefs.getBoolean("mod_on", false) && !modPath().isEmpty() && modBuilt(); }
-    private boolean modReady() { return ModFolder.ready(modPath()); }
+    private String modKind() { return prefs.getString("mod_kind", ModFolder.REBORN); }
+    private String modName() { return prefs.getString("mod_name", ModFolder.VERSION); }
+    boolean modOn() { return prefs.getBoolean("mod_on", false) && !modPath().isEmpty() && (modBuilt() || !modKind().equals(ModFolder.REBORN)); }
+    private boolean modReady() { return ModFolder.ready(modKind(), modPath(), extracted() ? gameDir() : null); }
+    private File modView() { return new File(getFilesDir(), "mod_view"); }  // links need the app's internal storage
 
     // The game reads the mod by path, so a folder outside the app's own needs the "all files" access.
     private boolean storageAccess() {
@@ -541,24 +550,20 @@ public class LauncherActivity extends Activity {
     private void checkMod(File chosen) {
         prefs.edit().remove("mod_pending").apply();
         runJob("Conferindo o mod...", () -> {
-            File dir = ModFolder.find(chosen);
-            if (dir == null) throw new java.io.IOException("Não achei o mod em " + chosen + ": precisa ter o default.xex e a pasta DAT");
-            String bad = ModFolder.problem(dir);
-            if (bad != null) throw new java.io.IOException(bad);
-            prefs.edit().putString("mod_path", dir.getAbsolutePath()).putBoolean("mod_on", true).apply();
-            return ModFolder.VERSION + " pronto e ligado";
+            ModFolder m = ModFolder.open(chosen, extracted() ? gameDir() : null);
+            if (m.kind.equals(ModFolder.REBORN) && !modBuilt())
+                throw new java.io.IOException("Este APK foi montado sem o código do " + ModFolder.VERSION);
+            prefs.edit().putString("mod_path", m.dir.getAbsolutePath()).putString("mod_kind", m.kind).putString("mod_name", m.describe())
+                    .putBoolean("mod_on", true).apply();
+            return m.describe() + ": pronto e ligado";
         }, () -> { showPage(PAGE_MODS); refreshStatus(); });
     }
 
     private void pageMods() {
-        section(ModFolder.VERSION.toUpperCase(Locale.ROOT));
-        if (!modBuilt()) {
-            note("Este APK foi montado sem o código do mod.");
-            return;
-        }
+        section("MOD ESCOLHIDO");
         boolean have = !modPath().isEmpty();
         card(!have ? "Nenhuma pasta escolhida"
-                : (modReady() ? (modOn() ? "Ligado: o JOGAR abre o mod" : "Desligado: o JOGAR abre o jogo original") : "A pasta não está acessível") + "\n" + modPath());
+                : (modReady() ? (modOn() ? "Ligado: o JOGAR abre o mod" : "Desligado: o JOGAR abre o jogo original") : "A pasta não está acessível") + "\n" + modName() + "\n" + modPath());
         if (have) {
             LinearLayout row = cardBox();
             Switch sw = new Switch(this);
@@ -572,12 +577,20 @@ public class LauncherActivity extends Activity {
             });
             row.addView(sw);
             page.addView(row);
+            if (!modKind().equals(ModFolder.REBORN))
+                toggle("Usar os saves do jogo original", "Desligado, o mod tem saves próprios. Ligue só se o mod não mexe em lutadores nem na carreira (texturas, músicas, menus).",
+                        "mod_share_saves", false);
         }
         Button pick = button(have ? "ESCOLHER OUTRA PASTA" : "ESCOLHER A PASTA DO MOD", !have);
         pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_MOD));
         page.addView(pick, lp());
-        note("Copie a pasta do mod (a que tem o default.xex e a pasta DAT, ~28 GB) para o celular e escolha ela aqui. Os arquivos são lidos de onde estão: nada é copiado nem alterado, e o jogo original continua como está.");
-        note("O mod tem saves próprios e não usa os pacotes de DLC. Só funciona offline. Nada do mod vem com o app: use a sua cópia, dos autores dele.");
+        note("Basta a pasta do mod: copie para o celular e escolha ela aqui. O app descobre o tipo e liga. Nada é copiado nem alterado, e o jogo original continua como está.");
+        note("• " + ModFolder.VERSION + (modBuilt() ? " (pasta com o default.xex e a DAT, ~28 GB): não precisa do jogo original.\n" : ": este APK foi montado sem o código dele.\n")
+                + "• Jogo modificado, com o default.xex original: a pasta inteira.\n"
+                + "• Só os arquivos trocados (uma pasta DAT ou o que vai dentro dela): precisa do seu jogo extraído em ARQUIVOS DO JOGO.\n"
+                + "Outros mods que mudam o default.xex não funcionam: o código deles precisa ser recompilado no PC.");
+        note("Textos que o mod só mudou em inglês (nomes de lutadores, por exemplo) aparecem também no idioma escolhido para o jogo, no texto do mod.");
+        note("O " + ModFolder.VERSION + " tem saves próprios e não usa os pacotes de DLC. Só funciona offline. Nada do mod vem com o app: use a sua cópia, dos autores dele.");
         section("OU COPIE PELO USB");
         note("Copie a pasta do mod para dentro desta e toque em PROCURAR (assim não precisa de permissão):");
         card(modsDir().getAbsolutePath());
@@ -587,7 +600,7 @@ public class LauncherActivity extends Activity {
         if (have) {
             Button forget = button("ESQUECER ESTA PASTA", false);
             forget.setOnClickListener(v -> {
-                prefs.edit().remove("mod_path").remove("mod_on").apply();
+                prefs.edit().remove("mod_path").remove("mod_on").remove("mod_kind").remove("mod_name").apply();
                 showPage(PAGE_MODS);
                 refreshStatus();
             });
@@ -609,13 +622,18 @@ public class LauncherActivity extends Activity {
         }
         if (busy) { toast("Espere a cópia terminar"); return; }
         List<String> args = new ArrayList<>();
-        final boolean mod = modOn();
+        final boolean mod = modOn(), reborn = mod && modKind().equals(ModFolder.REBORN), files = mod && modKind().equals(ModFolder.FILES);
         String uri = mod ? null : gameUri();
-        if (mod) args.add("--game_data_root=" + modPath());
+        if (mod) args.add("--game_data_root=" + (files ? modView().getAbsolutePath() : modPath()));
         else if (extracted()) args.add("--game_data_root=" + gameDir().getAbsolutePath());
         else if (uri != null) args.add("--game_data_root=@GAME_FD@");
         else if (gameIso() != null) args.add("--game_data_root=" + gameIso().getAbsolutePath());
         else args.add("--game_data_root=" + gameDir().getAbsolutePath());
+        if (mod && !reborn) {  // the original's code on a mod's files
+            args.add("--ufc3_mod_files=true");
+            if (extracted()) args.add("--ufc3_mod_original=" + gameDir().getAbsolutePath());
+            args.add("--ufc3_save_folder=" + userDir().getName());
+        }
         String res = prefs.getString("resolution", "1");
         int renderHeight = res.equals("1080") ? 540 : res.equals("360") || res.equals("480") || res.equals("540") || res.equals("600") || res.equals("640") ? Integer.parseInt(res) : 0;
         args.add("--resolution_scale=" + (res.equals("2") || res.equals("1080") ? "2" : "1"));
@@ -659,7 +677,7 @@ public class LauncherActivity extends Activity {
         if (lang.equals("auto")) lang = autoLanguage();
         args.add("--user_language=" + lang);
         if (!prefs.getBoolean("perf_defaults", true)) args.add("--ufc3_perf_defaults=false");
-        args.add("--ufc3_dlc=" + (!mod && prefs.getBoolean("dlc", true)));  // the mod has its own roster
+        args.add("--ufc3_dlc=" + (!reborn && prefs.getBoolean("dlc", true)));  // the mod has its own roster
         args.add("--ufc3_dlc_dir=" + dlcDir().getAbsolutePath());
         String off = prefs.getString("dlc_off", "");
         if (!off.isEmpty()) args.add("--ufc3_dlc_off=" + off);
@@ -667,10 +685,18 @@ public class LauncherActivity extends Activity {
         int[] touch = {Integer.parseInt(prefs.getString("touch_mode", "0")), prefs.getInt("touch_size", 100),
                 prefs.getInt("touch_opacity", 70), prefs.getBoolean("touch_vibrate", true) ? 1 : 0};
         // A copy of the save before the game can change it (when it changed since the last copy).
-        runJob(null, () -> { SaveZip.snapshotIfChanged(userDir(), snapDir(), prefs); return null; }, () -> {
+        final boolean[] ready = {false};
+        final File gameRoot = gameDir(), modRoot = new File(modPath()), view = modView();
+        runJob(files ? "Juntando o mod ao jogo..." : null, () -> {
+            if (files) ModFolder.view(gameRoot, modRoot, view);
+            ready[0] = true;  // (a save copy that fails does not stop the game)
+            SaveZip.snapshotIfChanged(userDir(), snapDir(), prefs);
+            return null;
+        }, () -> {
+            if (!ready[0]) return;
             Intent i = new Intent(this, GameActivity.class)
                     .putExtra(EXTRA_ARGS, args.toArray(new String[0]))
-                    .putExtra(EXTRA_TOUCH, touch).putExtra(EXTRA_FPS, fps).putExtra(EXTRA_MOD, mod)
+                    .putExtra(EXTRA_TOUCH, touch).putExtra(EXTRA_FPS, fps).putExtra(EXTRA_MOD, reborn)
                     .putExtra(EXTRA_REFRESH, Integer.parseInt(prefs.getString("refresh", "60")));
             if (uri != null) i.putExtra(EXTRA_GAME_URI, uri);
             Log.i(TAG, "jogar: " + args);

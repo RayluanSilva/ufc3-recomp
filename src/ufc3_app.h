@@ -3,6 +3,7 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 
 #include <rex/rex_app.h>
 #include <rex/runtime.h>
@@ -23,8 +24,10 @@ void DumpGuestImage(const uint8_t* data, size_t size);  // frame_stats.cpp      
 void InstallAndroidDriver();                                    // android_driver.cpp
 #endif
 bool ApplyModImage(rex::memory::Memory* memory);                 // mod_image.cpp: the mod's patches in the loaded image
-// mod_text.cpp: the mod's fighter names in the other languages
+// mod_text.cpp: the texts a mod changed only in English, in the game's language; ModFiles() = a mod of files on the original's code
 void PrepareModText(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& game, const std::filesystem::path& cache);
+bool ModFiles();
+std::string SaveFolder();
 // mod_cache.cpp: the shaders and pipelines the original game already prepared on this phone
 void SeedModCache(const std::filesystem::path& original, const std::filesystem::path& mod);
 void PrepareDlc(const std::filesystem::path& user_root, uint32_t title_id);  // dlc.cpp
@@ -54,8 +57,11 @@ class Ufc3App : public rex::ReXApp {
   // Before the game's first instruction: the DLC packs of the launcher's folder become content folders.
   void OnPreLaunchModule() override {
     ufc3::PrepareDlc(user_data_root(), 0x5451087D);
+#if !defined(UFC3_REBORN)
+    if (ufc3::ModFiles())
+#endif
+      ufc3::PrepareModText(runtime()->file_system(), game_data_root(), cache_root());
 #if defined(UFC3_REBORN)
-    ufc3::PrepareModText(runtime()->file_system(), game_data_root(), cache_root());
     ufc3::SeedModCache(cache_root().parent_path() / "cache", cache_root());  // before the shader storage opens
 #endif
     ufc3::DumpGuestImage(runtime()->memory()->TranslateVirtual<const uint8_t*>(uint32_t(PPCImageConfig.image_base)),
@@ -95,7 +101,7 @@ class Ufc3App : public rex::ReXApp {
     paths.user_data_root = files / "user_reborn";  // the mod's roster does not fit the original game's saves
     paths.cache_root = files / "cache_reborn";
 #else
-    paths.user_data_root = files / "user";
+    paths.user_data_root = files / ufc3::SaveFolder();  // "user", or a mod's own
     paths.cache_root = files / "cache";
 #endif
   }
