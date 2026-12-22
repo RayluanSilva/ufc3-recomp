@@ -21,6 +21,8 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "match_phase.h"
+
 // Diagnostic: set ufc3_dump_globals=<tag> (live) to write the game's globals (0x83000000-0x8363FFFF) to
 // <files>/g_<tag>.bin, for finding more screen variables by comparing dumps taken on different screens.
 REXCVAR_DEFINE_STRING(ufc3_dump_globals, "", "UFC3", "Diagnostic: dump the game's globals to files/g_<tag>.bin");
@@ -35,7 +37,7 @@ void SyncShadows(const uint8_t* base);  // perf_defaults.cpp
 bool InMatchPhase(uint32_t phase);
 bool OnFighterSelect(const uint8_t* base);
 namespace {
-constexpr uint32_t kMode = 0x833CE4D4, kPaused = 0x833DEE64, kMatchPhase = 0x83578D74;
+constexpr uint32_t kMode = 0x833CE4D4, kPaused = 0x833DEE64;
 // TouchPad's sets (the same numbers as the 2K15 port's, so its layouts carry over).
 constexpr int kSetFull = 0, kSetFight = 1, kSetMenu = 2, kSetPause = 3, kSetEntrance = 4, kSetSelect = 5,
               kSetCreate = 9;
@@ -73,7 +75,7 @@ bool InMatchPhase(uint32_t phase) { return phase == 0x8 || phase == 0x9 || phase
 // Fighter select by either path: mode 58, or mode 6C after a match (frame_rate.cpp: the game's 60 there too).
 bool OnFighterSelect(const uint8_t* base) {
   const uint32_t mode = Load32(base, kMode);
-  return mode == 0x58 || (mode == 0x6C && Load32(base, kPaused) != 1 && !InMatchPhase(Load32(base, kMatchPhase)));
+  return mode == 0x58 || (mode == 0x6C && Load32(base, kPaused) != 1 && !InMatchPhase(MatchPhase(base)));
 }
 
 int CurrentTouchSet() { return g_set.load(std::memory_order_relaxed); }
@@ -116,12 +118,12 @@ void PollNavi() {
       REXLOG_INFO("[ufc3][dump] {}", path);
     }
   }
-  const uint32_t mode = Load32(base, kMode), paused = Load32(base, kPaused), phase = Load32(base, kMatchPhase);
+  const uint32_t mode = Load32(base, kMode), paused = Load32(base, kPaused), phase = MatchPhase(base);
   AutoTexTrace(mode, paused, phase);
   static uint32_t last_mode = ~0u, last_paused = ~0u, last_phase = ~0u;
   const int set = SetFor(mode, paused, phase);
   if (mode != last_mode || paused != last_paused || phase != last_phase) {
-    REXLOG_INFO("[ufc3][screen] mode {:X} paused {} phase {:X} -> touch set {}", mode, paused, phase, set);
+    REXLOG_WARN("[ufc3][screen] mode {:X} paused {} phase {:X} -> touch set {}", mode, paused, phase, set);
     last_mode = mode;
     last_paused = paused;
     last_phase = phase;

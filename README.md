@@ -13,6 +13,7 @@ gerado a partir do executável. Para usar, você precisa da sua própria cópia 
 | `src/` | Código do port: hooks do jogo, resolução abaixo de 720p, 30/60 fps por tela, sombras, navegação por telas, DLC, estatísticas |
 | `android/` | App Android: launcher (opções), atividade do jogo, controles na tela (2 esquemas: luta e menus/telas) |
 | `tools/android/` | Scripts de build (jogo, APK) e gerador da skin dos botões (`make_skin.py`) |
+| `tools/reborn/` | Preparação do mod Undisputed Reborn para o codegen (junta os patches ao executável do mod) |
 | `config/` | Dicas para o codegen do ReXGlue |
 | `patches/rexglue-sdk.patch` | Alterações feitas no SDK (Android, áudio, Vulkan, diagnósticos) |
 | `patches/ffmpeg.patch` | Alterações no FFmpeg do SDK (`thirdparty/FFmpeg`): quadros XMA completos |
@@ -38,6 +39,10 @@ gerado a partir do executável. Para usar, você precisa da sua própria cópia 
 7. Opcional, AutoFDO: com uma luta rodando no aparelho (o build instalado deve ser o de `out/android`), rode
    `python -I tools/android/make_autofdo.py`. Ele grava `profiles/ufc3.afdo`, que o
    `build_game_android.ps1 -Reconfigure` seguinte usa para otimizar o código do jogo.
+
+8. Opcional, mod Undisputed Reborn 1.2 (aba MODS do launcher; os arquivos do mod não estão aqui): com a pasta do mod e os
+   `*.patch.toml` dele, rode `python -I tools/reborn/prepare.py <pasta do mod> <pasta dos patches>`, depois
+   `build_game_android.ps1 -Reborn` e `build_apk.ps1`. O APK leva as duas bibliotecas e o launcher escolhe qual usar.
 
 Requer Android 10 (API 29) ou mais novo, arm64.
 

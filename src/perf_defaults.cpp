@@ -10,6 +10,8 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include "match_phase.h"
+
 REXCVAR_DEFINE_BOOL(ufc3_perf_defaults, true, "UFC3", "Apply the recovered generic performance flags at start");
 REXCVAR_DEFINE_BOOL(ufc3_true_native, false, "UFC3",
                     "Experimental: the SDK side of the 2K15 TRUE NATIVE set (gpu_native 2 + its flags, crowd ones left out)");
@@ -302,7 +304,7 @@ void SyncShadows(const uint8_t* base) {
   static int last = -1;
   static std::string last_list;
   auto load = [&](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + a)); };
-  const int fight = load(0x833CE4D4u) == 0x6C && load(0x83578D74u) == 9 ? 1 : 0;
+  const int fight = load(0x833CE4D4u) == 0x6C && ufc3::MatchPhase(base) == 9 ? 1 : 0;
   const std::string list = REXCVAR_GET(ufc3_fight_skip_pitches);
   if (fight == last && list == last_list) return;
   if (!rex::cvar::SetFlagByName("gpu_debug_skip_pitches", fight ? list : "")) return;

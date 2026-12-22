@@ -12,7 +12,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
@@ -62,10 +64,11 @@ public class LauncherActivity extends Activity {
     static final String PREFS = "opcoes";
     static final String EXTRA_FPS = "com.recomp.ufc3.FPS", EXTRA_REFRESH = "com.recomp.ufc3.REFRESH";
     static final String EXTRA_ARGS = "com.recomp.ufc3.ARGS", EXTRA_GAME_URI = "com.recomp.ufc3.GAME_URI",
-            EXTRA_TOUCH = "com.recomp.ufc3.TOUCH", EXTRA_NO_AUTOSTART = "no_autostart";
-    private static final int REQ_GAME = 1, REQ_DLC = 2, REQ_EXPORT = 3, REQ_IMPORT = 4, REQ_DRIVER = 5;
+            EXTRA_TOUCH = "com.recomp.ufc3.TOUCH", EXTRA_NO_AUTOSTART = "no_autostart", EXTRA_MOD = "com.recomp.ufc3.MOD";
+    private static final int REQ_GAME = 1, REQ_DLC = 2, REQ_EXPORT = 3, REQ_IMPORT = 4, REQ_DRIVER = 5, REQ_MOD = 6;
     private static final int RED = 0xFFD7141A, BG = 0xFF0E0E10, CARD = 0xFF1A1A1E, TEXT = 0xFFF2F2F2, DIM = 0xFF9A9AA2;
-    private static final String[] PAGES = {"ARQUIVOS DO JOGO", "GRÁFICOS", "CONTROLES NA TELA", "DLC", "SAVES"};
+    private static final String[] PAGES = {"ARQUIVOS DO JOGO", "GRÁFICOS", "CONTROLES NA TELA", "DLC", "SAVES", "MODS"};
+    private static final int PAGE_MODS = 5;
 
     private SharedPreferences prefs;
     private LinearLayout page, tabs;
@@ -80,8 +83,10 @@ public class LauncherActivity extends Activity {
     File files() { File f = getExternalFilesDir(null); return f != null ? f : getFilesDir(); }
     File gameDir() { return new File(files(), "game"); }
     File dlcDir() { return new File(files(), "dlc"); }
-    File userDir() { return new File(files(), "user"); }
-    File snapDir() { return new File(files(), "snapshots"); }
+    // The mod's saves are its own (its roster does not fit the original game's); SAVES shows the ones of what JOGAR starts.
+    File userDir() { return new File(files(), modOn() ? "user_reborn" : "user"); }
+    File snapDir() { return new File(files(), modOn() ? "snapshots_reborn" : "snapshots"); }
+    File modsDir() { return new File(files(), "mods"); }  // for copies by USB
 
     // ---------------------------------------------------------------- life cycle
     @Override
@@ -90,14 +95,17 @@ public class LauncherActivity extends Activity {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         dlcDir().mkdirs();
         gameDir().mkdirs();
+        modsDir().mkdirs();
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         hideSystemBars();
+        noteDriverWorked();
         // A driver trial file still there: the game did not reach 600 frames with the chosen driver (it closed or froze).
+        // One that already ran on this system is kept: then something else closed the game (a mod, the player).
         if (trialFile().exists()) {
             String bad = prefs.getString("driver", "");
             trialFile().delete();
-            if (!bad.isEmpty()) {
+            if (!bad.isEmpty() && !driverMark(bad).equals(prefs.getString("driver_ok", ""))) {
                 prefs.edit().putString("driver", "").apply();
                 toast("O jogo não chegou a rodar com o driver " + driverName(new File(driversDir(), bad)) + ": voltei para o driver do celular.");
             }
@@ -124,6 +132,8 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        String pending = prefs.getString("mod_pending", "");  // back from the storage permission screen
+        if (!pending.isEmpty() && !busy && storageAccess()) checkMod(new File(pending));
         refreshStatus();
         if (!askedUsbIso && !busy && gameIso() != null && !extracted()) {
             askedUsbIso = true;
@@ -227,6 +237,7 @@ public class LauncherActivity extends Activity {
             case 1: pageGraphics(); break;
             case 2: pageTouch(); break;
             case 3: pageDlc(); break;
+            case PAGE_MODS: pageMods(); break;
             default: pageSaves(); break;
         }
         page.addView(text("\nBaseado no wwe2k14-recomp de Jarrodfeng. UFC Undisputed 3 pertence aos seus donos: use o seu próprio disco.", 11, DIM));
@@ -234,7 +245,7 @@ public class LauncherActivity extends Activity {
 
     // ---------------------------------------------------------------- ARQUIVOS DO JOGO
     boolean extracted() { return new File(gameDir(), "default.xex").isFile(); }
-    boolean gameReady() { return gameUri() != null || gameIso() != null || new File(gameDir(), "default.xex").isFile(); }
+    boolean gameReady() { return modOn() ? modReady() : gameUri() != null || gameIso() != null || new File(gameDir(), "default.xex").isFile(); }
     String gameUri() { return prefs.getString("game_uri", null); }
     File gameIso() {
         File[] l = gameDir().listFiles();
@@ -245,12 +256,13 @@ public class LauncherActivity extends Activity {
     private void refreshStatus() {
         if (status == null) return;
         String s;
-        if (extracted()) s = "Arquivos do jogo: pasta extraída";
+        if (modOn()) s = modReady() ? "Mod ligado: " + ModFolder.VERSION : "Mod ligado, mas a pasta dele não está acessível (MODS)";
+        else if (extracted()) s = "Arquivos do jogo: pasta extraída";
         else if (gameUri() != null) s = "Arquivos do jogo: " + prefs.getString("game_name", "arquivo escolhido");
         else if (gameIso() != null) s = "Arquivos do jogo: " + gameIso().getName() + " (USB)";
         else s = "Escolha os arquivos do jogo para jogar";
         int dlc = dlcPacks().size() - offSet().size();
-        if (prefs.getBoolean("dlc", true) && dlc > 0) s += "  ·  DLC: " + dlc + " pacote(s)";
+        if (!modOn() && prefs.getBoolean("dlc", true) && dlc > 0) s += "  ·  DLC: " + dlc + " pacote(s)";
         status.setText(s);
     }
 
@@ -497,8 +509,99 @@ public class LauncherActivity extends Activity {
         note("Restaurar guarda o save atual ao lado como user.before_restore.");
     }
 
+    // ---------------------------------------------------------------- MODS (ModFolder.java, src/mod_image.cpp)
+    private boolean modBuilt() { return new File(getApplicationInfo().nativeLibraryDir, "lib" + ModFolder.LIBRARY + ".so").isFile(); }
+    private String modPath() { return prefs.getString("mod_path", ""); }
+    boolean modOn() { return prefs.getBoolean("mod_on", false) && !modPath().isEmpty() && modBuilt(); }
+    private boolean modReady() { return ModFolder.ready(modPath()); }
+
+    // The game reads the mod by path, so a folder outside the app's own needs the "all files" access.
+    private boolean storageAccess() {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        return checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+    private void askStorageAccess() {
+        if (Build.VERSION.SDK_INT < 30) {
+            requestPermissions(new String[] {android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_MOD);
+            return;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Permitir acesso à pasta do mod")
+                .setMessage("Para ler os arquivos do mod direto da pasta, sem copiar 28 GB, o Android exige o \"acesso a todos os arquivos\". "
+                        + "Ligue a chave na próxima tela e volte. O app só lê a pasta escolhida.")
+                .setPositiveButton("ABRIR", (d, w) -> {
+                    Uri pkg = Uri.parse("package:" + getPackageName());
+                    try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)); }
+                    catch (Exception e) { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
+                })
+                .setNegativeButton("Agora não", (d, w) -> prefs.edit().remove("mod_pending").apply())
+                .show();
+    }
+
+    private void checkMod(File chosen) {
+        prefs.edit().remove("mod_pending").apply();
+        runJob("Conferindo o mod...", () -> {
+            File dir = ModFolder.find(chosen);
+            if (dir == null) throw new java.io.IOException("Não achei o mod em " + chosen + ": precisa ter o default.xex e a pasta DAT");
+            String bad = ModFolder.problem(dir);
+            if (bad != null) throw new java.io.IOException(bad);
+            prefs.edit().putString("mod_path", dir.getAbsolutePath()).putBoolean("mod_on", true).apply();
+            return ModFolder.VERSION + " pronto e ligado";
+        }, () -> { showPage(PAGE_MODS); refreshStatus(); });
+    }
+
+    private void pageMods() {
+        section(ModFolder.VERSION.toUpperCase(Locale.ROOT));
+        if (!modBuilt()) {
+            note("Este APK foi montado sem o código do mod.");
+            return;
+        }
+        boolean have = !modPath().isEmpty();
+        card(!have ? "Nenhuma pasta escolhida"
+                : (modReady() ? (modOn() ? "Ligado: o JOGAR abre o mod" : "Desligado: o JOGAR abre o jogo original") : "A pasta não está acessível") + "\n" + modPath());
+        if (have) {
+            LinearLayout row = cardBox();
+            Switch sw = new Switch(this);
+            sw.setText("Jogar com o mod");
+            sw.setTextColor(TEXT);
+            sw.setChecked(prefs.getBoolean("mod_on", false));
+            sw.setOnCheckedChangeListener((b, on) -> {
+                prefs.edit().putBoolean("mod_on", on).apply();
+                showPage(PAGE_MODS);
+                refreshStatus();
+            });
+            row.addView(sw);
+            page.addView(row);
+        }
+        Button pick = button(have ? "ESCOLHER OUTRA PASTA" : "ESCOLHER A PASTA DO MOD", !have);
+        pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_MOD));
+        page.addView(pick, lp());
+        note("Copie a pasta do mod (a que tem o default.xex e a pasta DAT, ~28 GB) para o celular e escolha ela aqui. Os arquivos são lidos de onde estão: nada é copiado nem alterado, e o jogo original continua como está.");
+        note("O mod tem saves próprios e não usa os pacotes de DLC. Só funciona offline. Nada do mod vem com o app: use a sua cópia, dos autores dele.");
+        section("OU COPIE PELO USB");
+        note("Copie a pasta do mod para dentro desta e toque em PROCURAR (assim não precisa de permissão):");
+        card(modsDir().getAbsolutePath());
+        Button scan = button("PROCURAR", false);
+        scan.setOnClickListener(v -> checkMod(modsDir()));
+        page.addView(scan, lp());
+        if (have) {
+            Button forget = button("ESQUECER ESTA PASTA", false);
+            forget.setOnClickListener(v -> {
+                prefs.edit().remove("mod_path").remove("mod_on").apply();
+                showPage(PAGE_MODS);
+                refreshStatus();
+            });
+            page.addView(forget, lp());
+        }
+    }
+
     // ---------------------------------------------------------------- JOGAR
     private void play() {
+        if (modOn() && !modReady()) {
+            toast("A pasta do mod não está acessível: escolha de novo ou desligue o mod");
+            showPage(PAGE_MODS);
+            return;
+        }
         if (!gameReady()) {
             toast("Escolha os arquivos do jogo primeiro (ARQUIVOS DO JOGO)");
             showPage(0);
@@ -506,8 +609,10 @@ public class LauncherActivity extends Activity {
         }
         if (busy) { toast("Espere a cópia terminar"); return; }
         List<String> args = new ArrayList<>();
-        String uri = gameUri();
-        if (extracted()) args.add("--game_data_root=" + gameDir().getAbsolutePath());
+        final boolean mod = modOn();
+        String uri = mod ? null : gameUri();
+        if (mod) args.add("--game_data_root=" + modPath());
+        else if (extracted()) args.add("--game_data_root=" + gameDir().getAbsolutePath());
         else if (uri != null) args.add("--game_data_root=@GAME_FD@");
         else if (gameIso() != null) args.add("--game_data_root=" + gameIso().getAbsolutePath());
         else args.add("--game_data_root=" + gameDir().getAbsolutePath());
@@ -543,6 +648,8 @@ public class LauncherActivity extends Activity {
             args.add("--ufc3_android_driver_dir=" + drvDir.getAbsolutePath() + "/");
             args.add("--ufc3_android_lib_dir=" + getApplicationInfo().nativeLibraryDir + "/");
             args.add("--ufc3_android_tmp_dir=" + getCacheDir().getAbsolutePath() + "/");
+            noteDriverWorked();  // the previous game's trial, with the launcher still open
+            prefs.edit().putString("driver_tried", driverMark(drv)).apply();
             try { trialFile().createNewFile(); } catch (Exception e) { Log.w(TAG, "trial: " + e); }
             args.add("--ufc3_driver_trial=" + trialFile().getAbsolutePath());
         }
@@ -552,7 +659,7 @@ public class LauncherActivity extends Activity {
         if (lang.equals("auto")) lang = autoLanguage();
         args.add("--user_language=" + lang);
         if (!prefs.getBoolean("perf_defaults", true)) args.add("--ufc3_perf_defaults=false");
-        args.add("--ufc3_dlc=" + prefs.getBoolean("dlc", true));
+        args.add("--ufc3_dlc=" + (!mod && prefs.getBoolean("dlc", true)));  // the mod has its own roster
         args.add("--ufc3_dlc_dir=" + dlcDir().getAbsolutePath());
         String off = prefs.getString("dlc_off", "");
         if (!off.isEmpty()) args.add("--ufc3_dlc_off=" + off);
@@ -563,7 +670,7 @@ public class LauncherActivity extends Activity {
         runJob(null, () -> { SaveZip.snapshotIfChanged(userDir(), snapDir(), prefs); return null; }, () -> {
             Intent i = new Intent(this, GameActivity.class)
                     .putExtra(EXTRA_ARGS, args.toArray(new String[0]))
-                    .putExtra(EXTRA_TOUCH, touch).putExtra(EXTRA_FPS, fps)
+                    .putExtra(EXTRA_TOUCH, touch).putExtra(EXTRA_FPS, fps).putExtra(EXTRA_MOD, mod)
                     .putExtra(EXTRA_REFRESH, Integer.parseInt(prefs.getString("refresh", "60")));
             if (uri != null) i.putExtra(EXTRA_GAME_URI, uri);
             Log.i(TAG, "jogar: " + args);
@@ -605,6 +712,12 @@ public class LauncherActivity extends Activity {
                 try { getContentResolver().releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
                 prefs.edit().remove("game_uri").remove("game_name").apply();
             });
+        } else if (req == REQ_MOD && data.getData() != null) {
+            File dir = ModFolder.fromTree(data.getData());
+            if (dir == null) { toast("Escolha uma pasta do armazenamento do celular ou do cartão SD"); return; }
+            prefs.edit().putString("mod_pending", dir.getAbsolutePath()).apply();
+            if (storageAccess()) checkMod(dir);
+            else askStorageAccess();
         } else if (req == REQ_DLC) {
             List<Uri> uris = new ArrayList<>();
             if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
@@ -636,7 +749,7 @@ public class LauncherActivity extends Activity {
                 DriverImport.Result r;
                 try (InputStream in = cr.openInputStream(u)) { r = DriverImport.run(in, name, driversDir()); }
                 if (!r.ok) throw new java.io.IOException(r.message);
-                prefs.edit().putString("driver", r.folder).apply();
+                prefs.edit().putString("driver", r.folder).remove("driver_ok").remove("driver_tried").apply();
                 return r.message;
             }, () -> showPage(1));
         } else if (req == REQ_IMPORT && data.getData() != null) {
@@ -653,6 +766,16 @@ public class LauncherActivity extends Activity {
     // Imported drivers live in the app's internal storage (files/drivers/<folder>/): the external folder is noexec.
     private File driversDir() { return new File(getFilesDir(), "drivers"); }
     private File trialFile() { return new File(getFilesDir(), "driver_trial"); }
+
+    // The driver on this version of the system (an update may break a driver that worked).
+    private static String driverMark(String driver) { return driver + "|" + Build.FINGERPRINT; }
+
+    // The last game started with an imported driver removed its trial file (600 frames shown): that driver works here.
+    private void noteDriverWorked() {
+        String tried = prefs.getString("driver_tried", "");
+        if (tried.isEmpty() || trialFile().exists()) return;
+        prefs.edit().putString("driver_ok", tried).remove("driver_tried").apply();
+    }
 
     private String driverInfo(File dir) {
         try { return new String(java.nio.file.Files.readAllBytes(new File(dir, DriverImport.INFO).toPath()), java.nio.charset.StandardCharsets.UTF_8); }

@@ -9,7 +9,14 @@ project(ufc3 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-include(generated/rexglue.cmake)
+# UFC3_REBORN: the same port built on the Undisputed Reborn 1.2 executable (tools/reborn/prepare.py makes generated/reborn),
+# as libmain_reborn.so beside libmain.so in the same APK; the launcher's MODS page picks which one the game process loads.
+option(UFC3_REBORN "Build the Undisputed Reborn variant" OFF)
+if(UFC3_REBORN)
+    include(generated/reborn/rexglue_reborn.cmake)
+else()
+    include(generated/rexglue.cmake)
+endif()
 
 # Sources
 set(UFC3_SOURCES
@@ -71,6 +78,19 @@ else()
 endif()
 
 rexglue_setup_target(ufc3)
+
+if(UFC3_REBORN)
+    target_sources(ufc3 PRIVATE src/mod_image.cpp src/mod_text.cpp src/mod_cache.cpp)
+    target_compile_definitions(ufc3 PRIVATE UFC3_REBORN=1
+        "UFC3_REBORN_DELTA=\"${CMAKE_CURRENT_SOURCE_DIR}/generated/reborn/reborn_delta.bin\"")
+    set_source_files_properties(src/mod_image.cpp PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/reborn/reborn_delta.bin")
+    # "generated/default/..." means the mod's generated code here.
+    foreach(_t ufc3 ufc3_recomp)
+        target_include_directories(${_t} BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/generated/reborn")
+    endforeach()
+    set_target_properties(ufc3 PROPERTIES OUTPUT_NAME main_reborn)
+endif()
 
 if(ANDROID)
     # Codegen stays on the PC: the fork's PC rexglue.exe, never the Android build of the tool.

@@ -22,6 +22,11 @@ void DumpGuestImage(const uint8_t* data, size_t size);  // frame_stats.cpp      
 #if defined(__ANDROID__)
 void InstallAndroidDriver();                                    // android_driver.cpp
 #endif
+bool ApplyModImage(rex::memory::Memory* memory);                 // mod_image.cpp: the mod's patches in the loaded image
+// mod_text.cpp: the mod's fighter names in the other languages
+void PrepareModText(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& game, const std::filesystem::path& cache);
+// mod_cache.cpp: the shaders and pipelines the original game already prepared on this phone
+void SeedModCache(const std::filesystem::path& original, const std::filesystem::path& mod);
 void PrepareDlc(const std::filesystem::path& user_root, uint32_t title_id);  // dlc.cpp
 }  // namespace ufc3
 
@@ -49,9 +54,18 @@ class Ufc3App : public rex::ReXApp {
   // Before the game's first instruction: the DLC packs of the launcher's folder become content folders.
   void OnPreLaunchModule() override {
     ufc3::PrepareDlc(user_data_root(), 0x5451087D);
+#if defined(UFC3_REBORN)
+    ufc3::PrepareModText(runtime()->file_system(), game_data_root(), cache_root());
+    ufc3::SeedModCache(cache_root().parent_path() / "cache", cache_root());  // before the shader storage opens
+#endif
     ufc3::DumpGuestImage(runtime()->memory()->TranslateVirtual<const uint8_t*>(uint32_t(PPCImageConfig.image_base)),
                          size_t(PPCImageConfig.image_size));
   }
+
+#if defined(UFC3_REBORN)
+  // The recompiled code is the mod's executable with its patches built in: the loaded image gets the same patches.
+  void OnPostLoadXexImage() override { ufc3::ApplyModImage(runtime()->memory()); }
+#endif
 
   using rex::ReXApp::ReXApp;
 
@@ -77,8 +91,13 @@ class Ufc3App : public rex::ReXApp {
   void OnConfigurePaths(rex::PathConfig& paths) override {
     auto files = std::filesystem::current_path();
     if (paths.game_data_root.empty()) paths.game_data_root = files / "game";
+#if defined(UFC3_REBORN)
+    paths.user_data_root = files / "user_reborn";  // the mod's roster does not fit the original game's saves
+    paths.cache_root = files / "cache_reborn";
+#else
     paths.user_data_root = files / "user";
     paths.cache_root = files / "cache";
+#endif
   }
 #endif
 };

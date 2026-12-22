@@ -44,10 +44,10 @@ void VdSwapOverride(mapped_void buffer_ptr, mapped_void fetch_ptr, mapped_void u
       if (ms > limit) {
         ++hitches;
         worst = std::max(worst, ms);
-        REXLOG_INFO("[ufc3][hitch] game frame took {:.1f} ms", ms);
+        REXLOG_WARN("[ufc3][hitch] game frame took {:.1f} ms", ms);
       }
       if (++swaps % 600 == 0) {
-        REXLOG_INFO("[ufc3][hitch] last 600 game frames: {} over {} ms, worst {:.1f} ms", hitches, limit, worst);
+        REXLOG_WARN("[ufc3][hitch] last 600 game frames: {} over {} ms, worst {:.1f} ms", hitches, limit, worst);
         hitches = 0;
         worst = 0;
       }

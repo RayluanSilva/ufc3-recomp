@@ -371,6 +371,8 @@ inline void Run(PPCContext& ctx, uint8_t* base) {
     for (int32_t i = count; i; --i, list += 4) {
       const uint32_t e = U32(base, list), shape = U32(base, e + 16);
       const bool leaf = U32(base, shape + 12) == 17;
+      // The Reborn mod's fix: a shape without the box method (incomplete collision record) is skipped.
+      if ((leaf || U16(base, e + 82) == 0) && !U32(base, U32(base, shape) + 28)) continue;
       if (!leaf && U16(base, e + 82) != 0) {
         Container(ctx, base, info, e, fr, tls, shape, tol);
         continue;

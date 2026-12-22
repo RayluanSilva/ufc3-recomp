@@ -355,6 +355,92 @@ index d876846a..f17556a8 100644
  template <class, class>
  struct clock_time_conversion {};
  
+diff --git a/include/rex/codegen/config.h b/include/rex/codegen/config.h
+index 8200139a..3dd5da76 100644
+--- a/include/rex/codegen/config.h
++++ b/include/rex/codegen/config.h
+@@ -114,6 +114,11 @@ struct RecompilerConfig {
+   uint32_t longJmpAddress = 0;
+   uint32_t setJmpAddress = 0;
+ 
++  /// ufc3 (Undisputed Reborn): [start, end) ranges where a binary mod put its code ("patch_regions" in the TOML). Its hooks
++  /// jump from the middle of a function into these ranges and back, so that code is emitted inside the function that
++  /// jumps there (see discoverBlocks). Empty = the discovery is unchanged.
++  std::vector<std::pair<uint32_t, uint32_t>> patchRegions;
++
+   // === rexcrt: CRT function address overrides ===
+   // Maps function name -> guest address (e.g. "CreateFileA" -> 0x8248B780)
+   // Parsed from [rexcrt] TOML table. Codegen generates rexcrt_<Name> entries.
+diff --git a/include/rex/codegen/function_graph.h b/include/rex/codegen/function_graph.h
+index c64271bb..61ac4742 100644
+--- a/include/rex/codegen/function_graph.h
++++ b/include/rex/codegen/function_graph.h
+@@ -188,7 +188,9 @@ class FunctionGraph {
+   // callerAddr: address of the branch instruction
+   // isCallInstruction: true for bl (expects return), false for b (no return)
+   // Returns how the target should be treated during code generation.
+-  TargetKind classifyTarget(uint32_t target, uint32_t callerAddr, bool isCallInstruction) const;
++  // caller: the function being emitted (its detached blocks are not found by callerAddr)
++  TargetKind classifyTarget(uint32_t target, uint32_t callerAddr, bool isCallInstruction,
++                            const FunctionNode* caller = nullptr) const;
+ 
+  private:
+   std::vector<CodeBuffer> codeBuffers_;
+diff --git a/include/rex/codegen/function_node.h b/include/rex/codegen/function_node.h
+index 569acf29..875983cc 100644
+--- a/include/rex/codegen/function_node.h
++++ b/include/rex/codegen/function_node.h
+@@ -108,6 +108,7 @@ class FunctionNode {
+   // Blocks
+   const std::vector<Block>& blocks() const { return blocks_; }
+   bool containsAddress(uint32_t addr) const;
++  bool hasDetachedBlocks() const { return hasDetached_; }  // ufc3: patchRegions
+ 
+   // Check if address is within overall function bounds (ignores blocks)
+   // Use this for branch target detection where address may be in a gap between blocks
+@@ -190,6 +191,7 @@ class FunctionNode {
+   bool sharesRegisters_ = false;
+ 
+   // Populated at discover()
++  bool hasDetached_ = false;
+   std::vector<Block> blocks_;
+   std::vector<rex::codegen::ppc::Instruction*> instructions_;  // Pointers into DecodedBinary
+   std::set<uint32_t> labels_;  // Branch targets within this function
+diff --git a/include/rex/codegen/function_scanner.h b/include/rex/codegen/function_scanner.h
+index d5a3654c..a96e9aa5 100644
+--- a/include/rex/codegen/function_scanner.h
++++ b/include/rex/codegen/function_scanner.h
+@@ -256,7 +256,8 @@ struct BlockDiscoveryResult {
+ BlockDiscoveryResult discoverBlocks(
+     DecodedBinary& decoded, uint32_t entryPoint, const CodeRegion& containingRegion,
+     const std::unordered_set<uint32_t>& knownFunctions, uint32_t pdataSize = 0,
+-    const std::unordered_map<uint32_t, JumpTable>* manualSwitchTables = nullptr);
++    const std::unordered_map<uint32_t, JumpTable>* manualSwitchTables = nullptr,
++    const std::vector<std::pair<uint32_t, uint32_t>>* patchRegions = nullptr);
+ 
+ //=============================================================================
+ // Jump Table Detection
+@@ -278,6 +279,7 @@ BlockDiscoveryResult discoverBlocks(
+  */
+ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAddr,
+                                          const CodeRegion& containingRegion, uint32_t funcStart,
+-                                         uint32_t funcEnd);
++                                         uint32_t funcEnd,
++                                         const std::vector<std::pair<uint32_t, uint32_t>>* patchRegions = nullptr);
+ 
+ }  // namespace rex::codegen
+diff --git a/include/rex/codegen/function_types.h b/include/rex/codegen/function_types.h
+index 8c6772df..ed4ef6c6 100644
+--- a/include/rex/codegen/function_types.h
++++ b/include/rex/codegen/function_types.h
+@@ -234,6 +234,7 @@ struct CallEdge {
+ struct Block {
+   uint32_t base;
+   uint32_t size;
++  bool detached = false;  // ufc3: outside the function's own range (RecompilerConfig::patchRegions)
+ 
+   uint32_t end() const { return base + size; }
+   bool contains(uint32_t addr) const { return addr >= base && addr < end(); }
 diff --git a/include/rex/cvar.h b/include/rex/cvar.h
 index fe94186e..a8269f7c 100644
 --- a/include/rex/cvar.h
@@ -17932,6 +18018,50 @@ index 3908bdf9..6f6ac32f 100644
    ctx.println("\t{}.ca = {}.u32 < {}.u32;", ctx.xer(), ctx.temp(), ctx.r(ctx.insn.operands[1]));
    ctx.println("\t{}.s64 = {}.s64;", ctx.r(ctx.insn.operands[0]), ctx.temp());
    emitRecordFormCompare(ctx);
+diff --git a/src/codegen/builders/context.cpp b/src/codegen/builders/context.cpp
+index f78e0d8f..c5df40cb 100644
+--- a/src/codegen/builders/context.cpp
++++ b/src/codegen/builders/context.cpp
+@@ -281,7 +281,7 @@ void BuilderContext::emit_conditional_branch(bool not_, std::string_view cond) {
+ 
+   // Use classifyTarget for consistent branch classification
+   // false = branch instruction (not a call), so own-base means loop back
+-  auto kind = graph().classifyTarget(target, base, false);
++  auto kind = graph().classifyTarget(target, base, false, &fn);
+ 
+   switch (kind) {
+     case TargetKind::InternalLabel:
+diff --git a/src/codegen/builders/control_flow.cpp b/src/codegen/builders/control_flow.cpp
+index 26957fc2..fce534db 100644
+--- a/src/codegen/builders/control_flow.cpp
++++ b/src/codegen/builders/control_flow.cpp
+@@ -29,7 +29,7 @@ bool build_b(BuilderContext& ctx) {
+ 
+   // Use graph to classify the target - handles thunks that branch to nearby functions
+   // false = branch instruction (not a call), so own-base means loop back
+-  auto kind = ctx.graph().classifyTarget(target, ctx.base, false);
++  auto kind = ctx.graph().classifyTarget(target, ctx.base, false, &ctx.fn);
+ 
+   switch (kind) {
+     case TargetKind::InternalLabel:
+@@ -67,7 +67,7 @@ bool build_bl(BuilderContext& ctx) {
+ 
+   // Use graph to classify the target
+   // true = call instruction, so own-base means recursive call (not loop back)
+-  auto kind = ctx.graph().classifyTarget(target, ctx.base, true);
++  auto kind = ctx.graph().classifyTarget(target, ctx.base, true, &ctx.fn);
+ 
+   switch (kind) {
+     case TargetKind::InternalLabel:
+@@ -138,7 +138,7 @@ bool build_bctr(BuilderContext& ctx) {
+         continue;
+       }
+ 
+-      auto kind = ctx.graph().classifyTarget(label, ctx.base, false);
++      auto kind = ctx.graph().classifyTarget(label, ctx.base, false, &ctx.fn);
+       switch (kind) {
+         case TargetKind::InternalLabel:
+           ctx.println("\t\tgoto loc_{:X};", label);
 diff --git a/src/codegen/builders/floating_point.cpp b/src/codegen/builders/floating_point.cpp
 index 17022416..188e24f0 100644
 --- a/src/codegen/builders/floating_point.cpp
@@ -17976,6 +18106,20 @@ index 17022416..188e24f0 100644
        ctx.f(ctx.insn.operands[0]), ctx.f(ctx.insn.operands[1]));
    return true;
  }
+diff --git a/src/codegen/builders/helpers.h b/src/codegen/builders/helpers.h
+index dbc8d515..cc90abfc 100644
+--- a/src/codegen/builders/helpers.h
++++ b/src/codegen/builders/helpers.h
+@@ -387,7 +387,8 @@ inline bool isMMIOUpperBits(uint32_t imm) {
+  */
+ inline void emitBranchWithBoundsCheck(BuilderContext& ctx, uint32_t target,
+                                       std::string_view condition, std::string_view instr_name) {
+-  if (target < ctx.fn.base() || target >= ctx.fn.end()) {
++  if ((target < ctx.fn.base() || target >= ctx.fn.end()) &&
++      !(ctx.fn.hasDetachedBlocks() && ctx.fn.isLabel(target))) {
+     REXCODEGEN_WARN("{} at {:X} branches outside function to {:X}", instr_name, ctx.base, target);
+     ctx.println("\tif ({}) {{ /* branch to 0x{:X} outside function */ return; }}", condition,
+                 target);
 diff --git a/src/codegen/builders/memory.cpp b/src/codegen/builders/memory.cpp
 index 3dd7fa56..470ae504 100644
 --- a/src/codegen/builders/memory.cpp
@@ -18280,6 +18424,280 @@ index cbdd7f79..08bf4543 100644
        ctx.println("\t{}.u64[0] |= uint64_t({}.s32 & 0xF) << 60;", ctx.v_temp(), ctx.temp());
        ctx.println("\t{}.u64[{}] = {}.u64[0];", ctx.v(ctx.insn.operands[0]),
                    ctx.insn.operands[4] >> 1, ctx.v_temp());
+diff --git a/src/codegen/config.cpp b/src/codegen/config.cpp
+index 5da54a0d..4400c9ed 100644
+--- a/src/codegen/config.cpp
++++ b/src/codegen/config.cpp
+@@ -130,6 +130,16 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
+     MergeScalar(cfg.setJmpAddress, addr, "setjmp_address");
+   }
+ 
++  if (auto* regions = toml["patch_regions"].as_array()) {
++    for (auto& item : *regions) {
++      auto* pair = item.as_array();
++      if (!pair || pair->size() != 2)
++        continue;
++      cfg.patchRegions.emplace_back(static_cast<uint32_t>((*pair)[0].value_or<int64_t>(0)),
++                                    static_cast<uint32_t>((*pair)[1].value_or<int64_t>(0)));
++    }
++  }
++
+   // --- [analysis] section scalars ---
+   if (auto* analysisTable = toml["analysis"].as_table()) {
+     if (auto v = (*analysisTable)["max_jump_extension"].value<uint32_t>()) {
+diff --git a/src/codegen/function_graph.cpp b/src/codegen/function_graph.cpp
+index fc918bb2..fe23edde 100644
+--- a/src/codegen/function_graph.cpp
++++ b/src/codegen/function_graph.cpp
+@@ -96,6 +96,10 @@ void FunctionNode::discover(std::vector<Block> blocks,
+ 
+   // Update size based on blocks
+   for (const auto& block : blocks_) {
++    if (block.detached) {
++      hasDetached_ = true;
++      continue;
++    }
+     uint32_t blockEnd = block.base + block.size;
+     if (blockEnd > base_ + size_) {
+       size_ = blockEnd - base_;
+@@ -146,6 +150,13 @@ void FunctionNode::addBlock(Block block) {
+ }
+ 
+ bool FunctionNode::containsAddress(uint32_t addr) const {
++  if (hasDetached_) {
++    for (const auto& block : blocks_) {
++      if (block.detached && block.contains(addr))
++        return true;
++    }
++  }
++
+   // First check overall bounds
+   if (addr < base_ || addr >= base_ + size_) {
+     return false;
+@@ -497,6 +508,12 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
+   ppc_insn insn;
+   std::unordered_set<size_t> emittedLabels;
+ 
++  // ufc3: blocks are in address order, and a detached one can come before the entry point.
++  if (hasDetachedBlocks() && blocks().front().base != base()) {
++    labels.emplace(base());
++    emit_println(body, "\tgoto loc_{:X};", base());
++  }
++
+   for (const auto& block : blocks()) {
+     auto blockBase = block.base;
+     auto blockEnd = block.end();
+@@ -1249,8 +1266,13 @@ bool FunctionGraph::isMergeableEntryPoint(uint32_t addr) const {
+   return node->authority() == FunctionAuthority::GAP_FILL;
+ }
+ 
+-TargetKind FunctionGraph::classifyTarget(uint32_t target, uint32_t callerAddr,
+-                                         bool isCallInstruction) const {
++TargetKind FunctionGraph::classifyTarget(uint32_t target, uint32_t callerAddr, bool isCallInstruction,
++                                         const FunctionNode* caller) const {
++  // ufc3: a function with detached blocks owns every label its discovery followed, whatever else covers that address.
++  if (caller && caller->hasDetachedBlocks() && !isCallInstruction && caller->isLabel(target)) {
++    return TargetKind::InternalLabel;
++  }
++
+   // Find the caller's function
+   const FunctionNode* callerFn = getFunctionContaining(callerAddr);
+ 
+diff --git a/src/codegen/function_scanner.cpp b/src/codegen/function_scanner.cpp
+index d7ba5194..fccb823b 100644
+--- a/src/codegen/function_scanner.cpp
++++ b/src/codegen/function_scanner.cpp
+@@ -1364,9 +1364,16 @@ BoundsInfo scanForBounds(DecodedBinary& decoded, uint32_t bctrAddr, const CodeRe
+ //=============================================================================
+ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAddr,
+                                          const CodeRegion& containingRegion, uint32_t funcStart,
+-                                         uint32_t funcEnd) {
++                                         uint32_t funcEnd,
++                                         const std::vector<std::pair<uint32_t, uint32_t>>* patchRegions) {
+   using namespace rex::codegen::ppc;
+ 
++  // ufc3: a table entry a binary mod points at its own code (RecompilerConfig::patchRegions).
++  auto inPatch = [&](uint32_t addr) -> bool {
++    return patchRegions && std::any_of(patchRegions->begin(), patchRegions->end(),
++                                       [&](const auto& r) { return addr >= r.first && addr < r.second; });
++  };
++
+   const int kMaxBackwardScan = static_cast<int>(REXCVAR_GET(backward_scan_limit));
+   const uint32_t kMaxTableEntries = REXCVAR_GET(max_jump_table_entries);
+ 
+@@ -1746,7 +1753,7 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
+ 
+     // Validate target is within code region - jump table targets help DEFINE function extent
+     // Don't constrain by funcEnd since that's just PDATA which may not include out-of-line code
+-    if (target == 0 || !containingRegion.contains(target)) {
++    if (target == 0 || (!containingRegion.contains(target) && !inPatch(target))) {
+       // TODO(tomc): Figure out what this voodoo does on real hardware. Its a jump target that
+       // points to a null value..?
+       if (target != 0) {
+@@ -1770,7 +1777,7 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
+     }
+ 
+     // Target must be >= function start (can't jump backward past entry point)
+-    if (target < funcStart) {
++    if (target < funcStart && !inPatch(target)) {
+       REXCODEGEN_TRACE(
+           "detectJumpTable: bctr=0x{:08X} entry[{}] target=0x{:08X} < funcStart=0x{:08X}", bctrAddr,
+           i, target, funcStart);
+@@ -1815,7 +1822,8 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
+ BlockDiscoveryResult discoverBlocks(
+     DecodedBinary& decoded, uint32_t entryPoint, const CodeRegion& containingRegion,
+     const std::unordered_set<uint32_t>& knownFunctions, uint32_t pdataSize,
+-    const std::unordered_map<uint32_t, JumpTable>* manualSwitchTables) {
++    const std::unordered_map<uint32_t, JumpTable>* manualSwitchTables,
++    const std::vector<std::pair<uint32_t, uint32_t>>* patchRegions) {
+   BlockDiscoveryResult result;
+   std::unordered_set<uint32_t> visited;
+   std::unordered_set<uint32_t> blockStarts;
+@@ -1833,6 +1841,27 @@ BlockDiscoveryResult discoverBlocks(
+     return addr >= entryPoint && addr < funcEnd;
+   };
+ 
++  // ufc3: a binary mod's hook (RecompilerConfig::patchRegions). A branch into a patch region, out of one, or between
++  // instructions reached that way continues this function. A stock function is still a tail call; code in a patch
++  // region is always copied in, even if it is a function too (it may jump back to the middle of this one).
++  auto inPatch = [&](uint32_t addr) -> bool {
++    if (patchRegions) {
++      for (const auto& [start, end] : *patchRegions) {
++        if (addr >= start && addr < end)
++          return true;
++      }
++    }
++    return false;
++  };
++  auto isDetachedTarget = [&](uint32_t site, uint32_t t) -> bool {
++    if (!patchRegions || patchRegions->empty() || (knownFunctions.contains(t) && !inPatch(t)))
++      return false;
++    if (!inPatch(t) && !inPatch(site) && isWithinFunction(site))
++      return false;
++    auto* first = decoded.get(t);
++    return first && static_cast<uint32_t>(first->code) != 0;
++  };
++
+   // Start with entry point
+   worklist.push(entryPoint);
+   blockStarts.insert(entryPoint);
+@@ -1843,16 +1872,22 @@ BlockDiscoveryResult discoverBlocks(
+ 
+     if (visited.contains(blockStart))
+       continue;
+-    if (!isWithinFunction(blockStart))
++    const bool detached = !isWithinFunction(blockStart);
++    if (detached && !isDetachedTarget(blockStart, blockStart) && !blockStarts.contains(blockStart))
+       continue;
++    auto inBlockRange = [&](uint32_t a) -> bool {
++      return detached ? !isWithinFunction(a) && (!knownFunctions.contains(a) || inPatch(a))
++                      : isWithinFunction(a);
++    };
+ 
+     // Linear scan until terminator
+     uint32_t addr = blockStart;
+     Block block;
+     block.base = blockStart;
+     block.size = 0;
++    block.detached = detached;
+ 
+-    while (isWithinFunction(addr)) {
++    while (inBlockRange(addr)) {
+       auto* insn = decoded.get(addr);
+       if (!insn) {
+         REXCODEGEN_TRACE("discoverBlocks: 0x{:08X} no instruction at addr, breaking", entryPoint);
+@@ -1874,11 +1909,11 @@ BlockDiscoveryResult discoverBlocks(
+         auto isInternalTarget = [&](uint32_t t) -> bool {
+           // Must be within function bounds
+           if (t < entryPoint || t >= funcEnd) {
+-            return false;
++            return !isCall(*insn) && isDetachedTarget(addr, t);
+           }
+           // Must not be a known function entry (except our own entry point)
+           if (t != entryPoint && knownFunctions.contains(t)) {
+-            return false;
++            return !isCall(*insn) && inPatch(t);
+           }
+           return true;
+         };
+@@ -1891,7 +1926,8 @@ BlockDiscoveryResult discoverBlocks(
+             result.unresolvedBranches.push_back({addr, *target, true, false});
+ 
+             // Track as external call for function discovery
+-            if (!isInternalTarget(*target)) {
++            if (!isInternalTarget(*target) ||
++                (*target != addr + 4 && (inPatch(addr) || inPatch(*target)))) {
+               result.externalCalls.push_back(*target);
+             }
+           }
+@@ -1935,7 +1971,19 @@ BlockDiscoveryResult discoverBlocks(
+             }
+           }
+           if (!jt) {
+-            jt = detectJumpTable(decoded, addr, containingRegion, entryPoint, funcEnd);
++            // ufc3: in a detached block, the table belongs to the code around the bctr, not around the entry point.
++            const CodeRegion* region = &containingRegion;
++            uint32_t tableFuncStart = entryPoint;
++            if (detached || inPatch(addr)) {
++              for (const auto& r : decoded.codeRegions()) {
++                if (r.contains(addr)) {
++                  region = &r;
++                  tableFuncStart = r.start;
++                  break;
++                }
++              }
++            }
++            jt = detectJumpTable(decoded, addr, *region, tableFuncStart, funcEnd, patchRegions);
+           }
+           if (jt) {
+             REXCODEGEN_TRACE("discoverBlocks: detected jump table at bctr 0x{:08X} with {} targets",
+@@ -1950,7 +1998,7 @@ BlockDiscoveryResult discoverBlocks(
+               // (mirrors isInternalTarget's treatment of regular branches,
+               // and now also applies to auto-detected table targets, not
+               // just manual ones).
+-              if (t != entryPoint && knownFunctions.contains(t)) {
++              if (t != entryPoint && knownFunctions.contains(t) && !inPatch(t)) {
+                 if (jtIsManual) {
+                   // A manually configured table is authoritative, so a drop
+                   // here likely means the target was mis-registered as a
+@@ -1971,7 +2019,7 @@ BlockDiscoveryResult discoverBlocks(
+ 
+               // Internal jump table targets are part of this function. Extend
+               // funcEnd for out-of-line case blocks within the code region.
+-              if (t >= funcEnd && t < containingRegion.end) {
++              if (!detached && t >= funcEnd && t < containingRegion.end) {
+                 funcEnd = t + 4;  // Extend to include this target
+               }
+               result.labels.insert(t);
+@@ -2036,7 +2084,7 @@ BlockDiscoveryResult discoverBlocks(
+     }
+ 
+     // Log why loop exited if not due to terminator
+-    if (block.size == 0 && !isWithinFunction(addr)) {
++    if (block.size == 0 && !inBlockRange(addr)) {
+       REXCODEGEN_TRACE("discoverBlocks: 0x{:08X} addr 0x{:08X} outside function (funcEnd=0x{:08X})",
+                        entryPoint, addr, funcEnd);
+     }
+@@ -2055,6 +2103,19 @@ BlockDiscoveryResult discoverBlocks(
+   std::sort(result.blocks.begin(), result.blocks.end(),
+             [](const Block& a, const Block& b) { return a.base < b.base; });
+ 
++  // ufc3: patch code has no sizes: what does not follow the entry point directly is detached too.
++  if (patchRegions && !patchRegions->empty()) {
++    const bool patchEntry = inPatch(entryPoint);
++    uint32_t end = entryPoint;
++    for (auto& b : result.blocks) {
++      if (b.base >= entryPoint && b.base <= end &&
++          (b.base == entryPoint || !patchEntry || !knownFunctions.contains(b.base)))
++        end = std::max(end, b.base + b.size);
++      else if (patchEntry || inPatch(b.base))
++        b.detached = true;
++    }
++  }
++
+   // Remove duplicate instructions (in case of overlapping scans)
+   std::sort(result.instructions.begin(), result.instructions.end(),
+             [](auto* a, auto* b) { return a->address < b->address; });
 diff --git a/src/codegen/manifest.cpp b/src/codegen/manifest.cpp
 index 4065fdb1..2712dabd 100644
 --- a/src/codegen/manifest.cpp
@@ -18298,6 +18716,67 @@ index 4065fdb1..2712dabd 100644
      lines[*stamp_idx] = stamp_line;
    } else if (project_header_idx) {
      lines.insert(lines.begin() + *project_header_idx + 1, stamp_line);
+diff --git a/src/codegen/phase_discover.cpp b/src/codegen/phase_discover.cpp
+index 1c735482..402b5f85 100644
+--- a/src/codegen/phase_discover.cpp
++++ b/src/codegen/phase_discover.cpp
+@@ -13,6 +13,7 @@
+ #include "decoded_binary.h"
+ #include <rex/codegen/function_scanner.h>
+ 
++#include <algorithm>
+ #include <array>
+ #include <bitset>
+ #include <unordered_set>
+@@ -94,9 +95,26 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
+     return;
+   }
+ 
++  // ufc3: a gap segment in a patch region is often data: it does not add functions (a false call splits a real one)
++  // and does not pull other code in.
++  bool patchGap = false;
++  if (node->authority() == FunctionAuthority::GAP_FILL) {
++    for (const auto& [start, end] : ctx.Config().patchRegions)
++      patchGap |= funcAddr >= start && funcAddr < end;
++  }
++
++  // ufc3: data read as code can call outside the image; the runtime refuses to start with such a function.
++  auto outsideCode = [&](uint32_t target) {
++    if (ctx.Config().patchRegions.empty())
++      return false;
++    return std::none_of(ctx.scan.codeRegions.begin(), ctx.scan.codeRegions.end(),
++                        [&](const CodeRegion& r) { return r.contains(target); });
++  };
++
+   // Pass pdataSize so forward branches within function extent are correctly identified
+   auto result = discoverBlocks(decoded, funcAddr, *region, knownFunctions, pdataSize,
+-                               &ctx.Config().switchTables);
++                               &ctx.Config().switchTables,
++                               patchGap ? nullptr : &ctx.Config().patchRegions);
+ 
+   if (result.blocks.empty()) {
+     REXCODEGEN_WARN("Analyze: no blocks found for function 0x{:08X}", funcAddr);
+@@ -114,8 +132,10 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
+ 
+   // Register external call targets as new functions (bl only, not b)
+   for (uint32_t target : result.externalCalls) {
++    if (patchGap)
++      break;
+     if (!graph.isEntryPoint(target) && !graph.isImport(target)) {
+-      if (binary.isInImportExportRange(target)) {
++      if (binary.isInImportExportRange(target) || outsideCode(target)) {
+         continue;
+       }
+       graph.addFunction(target, 4, FunctionAuthority::DISCOVERED, true);
+@@ -180,7 +200,7 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
+ 
+         // Register call targets as new functions
+         if (isCall && !graph.isEntryPoint(target) && !graph.isImport(target)) {
+-          if (binary.isInImportExportRange(target)) {
++          if (binary.isInImportExportRange(target) || outsideCode(target)) {
+             continue;
+           }
+           graph.addFunction(target, 4, FunctionAuthority::DISCOVERED, true);
 diff --git a/src/codegen/project_recompiler.cpp b/src/codegen/project_recompiler.cpp
 index 240bcb0c..7b0cb83c 100644
 --- a/src/codegen/project_recompiler.cpp
@@ -67030,7 +67509,7 @@ index 3027dc8e..8ec3e930 100644
 +
  }  // namespace rex::graphics
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 001f36b9..c09d963d 100644
+index 001f36b9..6f258d4b 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -9,31 +9,81 @@
@@ -70058,7 +70537,7 @@ index 001f36b9..c09d963d 100644
  void VulkanCommandProcessor::SparseBindBuffer(VkBuffer buffer, uint32_t bind_count,
                                                const VkSparseMemoryBind* binds,
                                                VkPipelineStageFlags wait_stage_mask) {
-@@ -2269,4559 +4926,18052 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
+@@ -2269,4559 +4926,18062 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
    gamma_ramp_pwl_current_frame_ = UINT32_MAX;
  }
  
@@ -78076,6 +78555,11 @@ index 001f36b9..c09d963d 100644
 +    native_draw.own_skip_call = own_crowd_skip_draw_;  // wwe2k14 patch (Session 80, own crowd)
 +    native_draw.diag_id = 0;  // wwe2k14 patch (Session 95, the diagnostic run)
 +    if (diag::g_armed) [[unlikely]] DiagNoteRegisterDraw(*this, native_draw, DrawRegs(), vertex_shader, index_count, index_buffer_info);
++    if (tex_trace::Active()) {  // ufc3 patch (diagnostic)
++      tex_trace::Indices(memory_, uint32_t(prim_type), index_buffer_info ? index_buffer_info->guest_base : 0, index_count,
++                         index_buffer_info && index_buffer_info->format == xenos::IndexFormat::kInt32,
++                         index_buffer_info ? uint32_t(index_buffer_info->endianness) : 0, native_draw.vertex_offset, "full", nullptr, 0);
++    }
 +    native_->OnDraw(native_draw);  // wwe2k14 patch (Session 38, NATIVE)
 +    // (a draw the emulated path made: it is in the stream already, the mark comes after it)
 +    if (native_draw.diag_id && !native_owned) [[unlikely]] deferred_command_buffer_.CmdDiagMark(diag::kMarkPrevDraw, native_draw.diag_id, native_draw.diag_aux);
@@ -79624,6 +80108,11 @@ index 001f36b9..c09d963d 100644
 +  native_draw.own_skip_call = own_crowd_skip_draw_;  // wwe2k14 patch (Session 80, own crowd)
 +  native_draw.diag_id = 0;  // wwe2k14 patch (Session 95, the diagnostic run)
 +  if (diag::g_armed) [[unlikely]] DiagNoteRegisterDraw(*this, native_draw, DrawRegs(), vertex_shader, index_count, index_buffer_info);
++  if (tex_trace::Active()) {  // ufc3 patch (diagnostic)
++    tex_trace::Indices(memory_, uint32_t(prim_type), index_buffer_info ? index_buffer_info->guest_base : 0, index_count,
++                       index_buffer_info && index_buffer_info->format == xenos::IndexFormat::kInt32,
++                       index_buffer_info ? uint32_t(index_buffer_info->endianness) : 0, native_draw.vertex_offset, "lean", nullptr, 0);
++  }
 +  native_->OnDrawPre(native_draw);
 +  native_->OnDraw(native_draw);
 +  NativeStateTouched(!native_->TakeTruthForeignBind());
@@ -88321,7 +88810,7 @@ index 001f36b9..c09d963d 100644
 +      trace_frame = frame_current_;
 +      tex_trace::FrameMoved(frame_current_, sources());
 +    }
-+    if (tex_trace::Active()) tex_trace::Draw(sources(), vertex_shader, pixel_shader, src_vs_float, src_ps_float);
++    if (tex_trace::Active()) tex_trace::Draw(sources(), vertex_shader, pixel_shader, src_vs_float, src_ps_float, src_fetch);
 +    tex_trace::VertexWatch(frame_current_, memory_, vertex_shader, src_fetch);
 +  }
 +  g_owned_rs_vs = vertex_shader;  // wwe2k14 patch (Session 95, gpu_owned_restore_skip)
@@ -93134,10 +93623,10 @@ index b49e033b..0ac4c76a 100644
    size_t offset = command_stream_.size();
 diff --git a/src/graphics/vulkan/disk_pipeline_cache.cpp b/src/graphics/vulkan/disk_pipeline_cache.cpp
 new file mode 100644
-index 00000000..5a5459bc
+index 00000000..0337cc21
 --- /dev/null
 +++ b/src/graphics/vulkan/disk_pipeline_cache.cpp
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,180 @@
 +/**
 + * @file        graphics/vulkan/disk_pipeline_cache.cpp
 + * @brief       A VkPipelineCache kept on disk (wwe2k14 Android port); see the header
@@ -93153,6 +93642,8 @@ index 00000000..5a5459bc
 +#include <cstdio>
 +#include <cstring>
 +#include <mutex>
++#include <string>
++#include <system_error>
 +#include <thread>
 +#include <vector>
 +
@@ -93172,6 +93663,8 @@ index 00000000..5a5459bc
 +                    "wwe2k14: keep a VkPipelineCache in the shader storage folder (TITLE.vkpc), for drivers without "
 +                    "their own shader cache (Adreno). Default on on Android, off elsewhere")
 +    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++REXCVAR_DEFINE_STRING(vulkan_disk_pipeline_cache_seed, "", "GPU/Vulkan",
++                      "ufc3 patch: another .vkpc file to start from when ours is missing, another driver's or much smaller");
 +
 +namespace rex::graphics::vulkan::disk_pipeline_cache {
 +
@@ -93208,11 +93701,9 @@ index 00000000..5a5459bc
 +  if (ok) std::filesystem::rename(part, g_file, ec);
 +  REXGPU_INFO("[vkpc] pipeline cache saved: {} KB ({})", size / 1024, ok && !ec ? "ok" : "FAILED");
 +}
-+}  // namespace
 +
-+void Open(const ui::vulkan::VulkanDevice* device, const std::filesystem::path& file) {
-+  Close();
-+  if (!REXCVAR_GET(vulkan_disk_pipeline_cache) || !device) return;
++// The file's data when it is this device's and this driver's, else nothing.
++std::vector<uint8_t> Load(const ui::vulkan::VulkanDevice* device, const std::filesystem::path& file) {
 +  std::vector<uint8_t> data;
 +  if (FILE* f = std::fopen(rex::path_to_utf8(file).c_str(), "rb")) {
 +    std::fseek(f, 0, SEEK_END);
@@ -93241,6 +93732,27 @@ index 00000000..5a5459bc
 +                  data.size() / 1024, has_header ? "read" : "missing", has_header ? header[2] : 0, has_header ? header[3] : 0,
 +                  props.vendorID, props.deviceID);
 +      data.clear();
++    }
++  }
++  return data;
++}
++}  // namespace
++
++void Open(const ui::vulkan::VulkanDevice* device, const std::filesystem::path& file) {
++  Close();
++  if (!REXCVAR_GET(vulkan_disk_pipeline_cache) || !device) return;
++  std::vector<uint8_t> data = Load(device, file);
++  // ufc3 patch: another title variant's cache of the same driver, when it holds clearly more than ours (a new variant, or
++  // ours was another driver's). Only read; the next save writes our own file.
++  if (const std::string seed = REXCVAR_GET(vulkan_disk_pipeline_cache_seed); !seed.empty()) {
++    std::error_code ec;
++    const auto seed_size = std::filesystem::file_size(seed, ec);
++    if (!ec && data.size() < seed_size / 4 * 3) {
++      std::vector<uint8_t> other = Load(device, seed);
++      if (other.size() > data.size()) {
++        REXGPU_INFO("[vkpc] starting from {} ({} KB, ours {} KB)", seed, other.size() / 1024, data.size() / 1024);
++        data = std::move(other);
++      }
 +    }
 +  }
 +  const auto& dfn = device->functions();
@@ -100776,10 +101288,10 @@ index 00000000..d219cde1
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/index_pool.h b/src/graphics/vulkan/native/index_pool.h
 new file mode 100644
-index 00000000..ffcc310c
+index 00000000..4e146cfb
 --- /dev/null
 +++ b/src/graphics/vulkan/native/index_pool.h
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,244 @@
 +// wwe2k14 patch (Session 95, Lane B1 of out\s95\android_structural.md; was vertex_mirror.h, item D phases 0-1): the INDEX pool. A plain host-order copy of a draw's DMA index buffer in one pool
 +// (gpu_native_index_pool_mb MiB, default 16; host-visible mapped memory, device-local where the device has such a type; usage INDEX only), so the typed draw can bind it as an ordinary index
 +// buffer. The vertex half of the old mirror is gone: vertices are read by the vertex-input path (Lane B2) straight from the shared memory buffer.
@@ -100838,6 +101350,7 @@ index 00000000..ffcc310c
 +
 +  // The pool buffer (VK_NULL_HANDLE until the first successful call).
 +  VkBuffer buffer() const { return buffer_; }
++  const uint8_t* mapped() const { return map_; }  // ufc3 patch (diagnostic, gpu_tex_trace)
 +  // The DMA index data: `count` elements of 16 / 32 bits at guest physical `base`, put in host order the way the vertex shader's index step does (8-in-16 swap when endian is 1 or 2, then
 +  // 16-bit halves swapped when it is 2 or 3), as the same element width; offset = the place of `base` in the pool. min / max = the smallest / largest value among THIS draw's
 +  // `count` elements (scanned from the guest bytes once per distinct draw range of the entry); a 16-bit element that does not fit 16 bits after the step is refused.
@@ -124146,13 +124659,14 @@ index 00000000..1b9eaa30
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/native/owned_front_own.cpp b/src/graphics/vulkan/native/owned_front_own.cpp
 new file mode 100644
-index 00000000..3afb2426
+index 00000000..5beb4334
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_front_own.cpp
-@@ -0,0 +1,2597 @@
+@@ -0,0 +1,2606 @@
 +// wwe2k14 patch (Session 92, M4f-C): the typed draw (TypedDraw, DrawFromBase - the one lean body, CrowdMember) and the cut's executor entries.
 +// Moved out of d3d_direct.cpp so the REX_TRUE_NATIVE_ONLY proof build can leave that file (the old record-fed lean path, the token draw handler) out.
 +// DrawFromBase is still called by the old lean path (d3d_direct.cpp Lean): one body.
++#include "../ufc_tex_trace.h"  // ufc3 patch (diagnostic)
 +#include "diag_layer.h"  // Session 95 (the diagnostic run)
 +#include <rex/graphics/vulkan/native/native_renderer.h>
 +
@@ -125961,6 +126475,14 @@ index 00000000..3afb2426
 +    }
 +    in.inline_draw = src.inline_ring_set != VK_NULL_HANDLE;
 +    diag::NoteDraw(cp, in);
++  }
++  if (tex_trace::Active()) {  // ufc3 patch (diagnostic)
++    const bool pool = attr.ok && attr.pool_index && cp.native_->Mirror().mapped();
++    tex_trace::Indices(cp.memory_, uint32_t(prim_type), index_buffer_info ? index_buffer_info->guest_base : 0, index_count,
++                       index_buffer_info && index_buffer_info->format == xenos::IndexFormat::kInt32,
++                       index_buffer_info ? uint32_t(index_buffer_info->endianness) : 0, native_draw.vertex_offset,
++                       skin.ok ? "skin" : attr.ok ? (attr.pool_index ? "attr-pool" : "attr") : "own",
++                       pool ? cp.native_->Mirror().mapped() + attr.index_offset : nullptr, native_draw.vertex_count);
 +  }
 +  cp.native_->OnDrawPre(native_draw);
 +  cp.native_->OnDraw(native_draw);
@@ -157839,10 +158361,10 @@ index ecbd940d..c9c3ddbb 100644
  }  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/ufc_tex_trace.cpp b/src/graphics/vulkan/ufc_tex_trace.cpp
 new file mode 100644
-index 00000000..2cade57a
+index 00000000..36199191
 --- /dev/null
 +++ b/src/graphics/vulkan/ufc_tex_trace.cpp
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,340 @@
 +// ufc3 patch (diagnostic): see ufc_tex_trace.h. Files in gpu_tex_trace_dir:
 +//   tNNN.csv   D = a draw: index, vs, ps, then a field per texture: stage slot:page:WxHxD:format:source:flags:swizzle:signs:hash
 +//                  source: O our image, S a pending copy's image, M guest memory, N no texture. flags: o base outdated, m mips outdated,
@@ -157850,6 +158372,10 @@ index 00000000..2cade57a
 +//              S = the owned steps' view of a draw (surface, scissor, blend), C = a copy, P = an owned page made, X = texture bytes in tex.bin
 +//   tNNN.bin   float constants: u32 draw, u32 stage, u32 count, count x (u32 index, 4 x f32)
 +//   tNNN.bmp   the guest output just after the frame (half size)
++//              V = a vertex buffer of the draw above it: slot, address, size, stride in words, endian, offset in mesh.bin (-1 = over the frame's limit),
++//                  hash; I = its indices: primitive, guest base, count, 32-bit, endian, vertex offset, path, offset, bytes, hash, then the pool's
++//                  count, offset, bytes, hash
++//   mesh.bin   guest bytes of the vertex and index buffers (and the index pool's), once per content
 +//   tex.bin    guest bytes of the textures sampled, once per content; sh_<hash>.txt the shaders' disassembly
 +#include "ufc_tex_trace.h"
 +
@@ -157890,6 +158416,7 @@ index 00000000..2cade57a
 +
 +namespace {
 +constexpr size_t kTexBytesPerFrame = 64u << 20;  // the rest is written by the next traces
++constexpr size_t kMeshBytesPerFrame = 48u << 20;
 +
 +struct FileClose {
 +  void operator()(std::FILE* f) const { std::fclose(f); }
@@ -157899,7 +158426,9 @@ index 00000000..2cade57a
 +int32_t g_seen = 0, g_seq = 0;
 +uint32_t g_draws = 0;
 +std::string g_dir, g_text, g_fields;  // (g_fields: the draw line being made)
-+std::vector<uint8_t> g_consts, g_tex;
++std::vector<uint8_t> g_consts, g_tex, g_mesh;
++uint64_t g_mesh_offset = 0;                            // of g_mesh's start in mesh.bin
++std::unordered_map<uint64_t, uint64_t> g_mesh_at;      // a buffer's hash -> its place in mesh.bin
 +uint64_t g_tex_offset = 0;                             // of g_tex's start in tex.bin
 +std::unordered_map<uint64_t, uint64_t> g_frame_hash;   // this frame: a texture key -> its bytes' hash
 +std::unordered_set<uint64_t> g_written, g_shaders;     // contents and shaders already in files
@@ -157937,17 +158466,20 @@ index 00000000..2cade57a
 +  g_active.store(false, std::memory_order_relaxed);
 +  const std::string stem = fmt::format("{}/t{:03}", g_dir, g_seq);
 +  g_tex_offset += g_tex.size();
++  g_mesh_offset += g_mesh.size();
 +  REXGPU_INFO("[tex-trace] {}: {} draws, {} KB of textures", stem, g_draws, g_tex.size() >> 10);
 +  // (Files and the picture on a thread of their own: the GPU thread goes on. One at a time, so tex.bin keeps its order.)
 +  static std::thread writer;
 +  if (writer.joinable()) writer.join();
-+  writer = std::thread([stem, dir = g_dir, presenter, text = std::move(g_text), consts = std::move(g_consts), tex = std::move(g_tex)] {
++  writer = std::thread([stem, dir = g_dir, presenter, text = std::move(g_text), consts = std::move(g_consts), tex = std::move(g_tex),
++                        mesh = std::move(g_mesh)] {
 +    WritePicture(presenter, stem + ".bmp");
 +    WriteFile(stem + ".bin", consts.data(), consts.size(), "wb");
 +    if (!tex.empty()) WriteFile(dir + "/tex.bin", tex.data(), tex.size(), "ab");
++    if (!mesh.empty()) WriteFile(dir + "/mesh.bin", mesh.data(), mesh.size(), "ab");
 +    WriteFile(stem + ".csv", text.data(), text.size(), "wb");  // (last: its presence says the trace is complete)
 +  });
-+  g_text = {}, g_consts = {}, g_tex = {};
++  g_text = {}, g_consts = {}, g_tex = {}, g_mesh = {};
 +}
 +
 +uint64_t TextureBytes(const Sources& s, const VulkanTextureCache::TraceSlot& t) {
@@ -157969,6 +158501,20 @@ index 00000000..2cade57a
 +  }
 +  g_frame_hash.emplace(id, hash);
 +  return hash;
++}
++
++// ",offset,bytes,hash" of a buffer, its bytes kept once.
++void MeshBytes(std::string& to, const uint8_t* p, uint32_t size) {
++  const uint64_t hash = XXH3_64bits(p, size);
++  int64_t at = -1;
++  if (const auto it = g_mesh_at.find(hash); it != g_mesh_at.end()) {
++    at = int64_t(it->second);
++  } else if (g_mesh.size() + size <= kMeshBytesPerFrame) {
++    at = int64_t(g_mesh_offset + g_mesh.size());
++    g_mesh_at.emplace(hash, uint64_t(at));
++    Put(g_mesh, p, size);
++  }
++  to += fmt::format(",{},{},{:016X}", at, size, hash);
 +}
 +
 +void Stage(const Sources& s, const VulkanShader* shader, char stage, const uint32_t* values) {
@@ -158033,12 +158579,34 @@ index 00000000..2cade57a
 +  g_active.store(true, std::memory_order_relaxed);
 +}
 +
-+void Draw(const Sources& s, const VulkanShader* vs, const VulkanShader* ps, const uint32_t* vs_float, const uint32_t* ps_float) {
++void Draw(const Sources& s, const VulkanShader* vs, const VulkanShader* ps, const uint32_t* vs_float, const uint32_t* ps_float,
++          const uint32_t* fetch) {
 +  g_fields.clear();
 +  if (vs) Stage(s, vs, 'v', vs_float);
 +  if (ps) Stage(s, ps, 'p', ps_float);
 +  g_text += fmt::format("D,{},{:016X},{:016X}{}\n", g_draws, vs ? vs->ucode_data_hash() : 0, ps ? ps->ucode_data_hash() : 0, g_fields);
 +  ++g_draws;
++  if (!vs || !fetch) return;
++  for (const auto& b : vs->vertex_bindings()) {
++    const uint32_t w0 = fetch[2 * b.fetch_constant], w1 = fetch[2 * b.fetch_constant + 1], address = w0 & 0x1FFFFFFCu, size = w1 & 0x03FFFFFCu;
++    if ((w0 & 3) != 3 || !size || uint64_t(address) + size > 0x20000000u) continue;
++    g_text += fmt::format("V,{},{:08X},{},{}", b.fetch_constant, address, b.stride_words, w1 & 3);
++    MeshBytes(g_text, s.memory->TranslatePhysical<const uint8_t*>(address), size);
++    g_text += '\n';
++  }
++}
++
++void Indices(const memory::Memory* memory, uint32_t prim, uint32_t guest_base, uint32_t count, bool index32, uint32_t endian, int32_t vertex_offset,
++             const char* path, const uint8_t* pool, uint32_t pool_count) {
++  const uint32_t base = guest_base & 0x1FFFFFFFu, each = index32 ? 4 : 2, size = count * each;
++  g_text += fmt::format("I,{},{:08X},{},{},{},{},{}", prim, base, count, index32 ? 1 : 0, endian, vertex_offset, path);
++  if (base && size && uint64_t(base) + size <= 0x20000000u) MeshBytes(g_text, memory->TranslatePhysical<const uint8_t*>(base), size);
++  else g_text += ",-1,0,0";
++  if (pool && pool_count) {
++    g_text += fmt::format(",{}", pool_count);
++    MeshBytes(g_text, pool, pool_count * each);
++  }
++  g_text += '\n';
 +}
 +
 +void VertexWatch(uint64_t frame, const memory::Memory* memory, const VulkanShader* vs, const uint32_t* fetch) {
@@ -158139,10 +158707,10 @@ index 00000000..2cade57a
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/ufc_tex_trace.h b/src/graphics/vulkan/ufc_tex_trace.h
 new file mode 100644
-index 00000000..087d9058
+index 00000000..a312e797
 --- /dev/null
 +++ b/src/graphics/vulkan/ufc_tex_trace.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,49 @@
 +// ufc3 patch (diagnostic, gpu_tex_trace): one frame of draws written with the textures each really samples, in TRUE NATIVE too - the
 +// frame-anatomy capture turns the owned-only draws off. Only notes; no draw, binding or register is changed.
 +#pragma once
@@ -158179,7 +158747,12 @@ index 00000000..087d9058
 +// Called once when the command processor's frame number moved: ends the frame being written, starts one if gpu_tex_trace changed.
 +void FrameMoved(uint64_t frame, const Sources& sources);
 +// A draw about to bind (after RequestTextures): shaders, textures, float constants (guest c0.. of each stage).
-+void Draw(const Sources& sources, const VulkanShader* vs, const VulkanShader* ps, const uint32_t* vs_float, const uint32_t* ps_float);
++// fetch: the vertex fetch constants; the guest bytes of the vertex buffers go to mesh.bin.
++void Draw(const Sources& sources, const VulkanShader* vs, const VulkanShader* ps, const uint32_t* vs_float, const uint32_t* ps_float,
++          const uint32_t* fetch);
++// The last draw's indices as drawn: guest base (0 = not from guest memory) and, for a draw from the index pool, the pool's own bytes.
++void Indices(const memory::Memory* memory, uint32_t prim, uint32_t guest_base, uint32_t count, bool index32, uint32_t endian, int32_t vertex_offset,
++             const char* path, const uint8_t* pool, uint32_t pool_count);
 +// Every draw (gpu_ufc_vertex_watch): the corner flag's vertex buffers, one frame in 8, for vertices thrown far away. `fetch`: the draw's fetch constants.
 +void VertexWatch(uint64_t frame, const memory::Memory* memory, const VulkanShader* vs, const uint32_t* fetch);
 +// Any other event of the frame, one line.

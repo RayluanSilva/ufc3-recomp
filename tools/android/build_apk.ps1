@@ -25,6 +25,9 @@ $libs = [ordered]@{
     'libhook_impl.so'    = "$Root\out\android\game-arm64\adrenotools\src\hook\libhook_impl.so"
     'libmain_hook.so'    = "$Root\out\android\game-arm64\adrenotools\src\hook\libmain_hook.so"
 }
+# Mod Undisputed Reborn (aba MODS do launcher): entra no APK quando foi compilado (build_game_android.ps1 -Reborn).
+$rebornSo = "$Root\out\android\game-reborn-arm64\libmain_reborn.so"
+if (Test-Path $rebornSo) { $libs['libmain_reborn.so'] = $rebornSo } else { "sem o mod Reborn neste APK (libmain_reborn.so nao foi compilada)" }
 foreach ($k in $libs.Keys) { if (-not (Test-Path $libs[$k])) { "faltando $k ($($libs[$k]))"; exit 2 } }
 function Run([string]$What, [scriptblock]$Cmd) {
     $out = & $Cmd 2>&1

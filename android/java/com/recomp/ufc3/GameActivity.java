@@ -162,7 +162,11 @@ public class GameActivity extends SDLActivity {
     protected String[] getArguments() { return args; }
 
     @Override
-    protected String[] getLibraries() { return new String[] {"c++_shared", "rexruntime", "main"}; }
+    protected String[] getLibraries() { 
+        // The mod changes the game's code: its own recompiled library (launcher page MODS). One process = one of the two.
+        boolean mod = getIntent().getBooleanExtra(LauncherActivity.EXTRA_MOD, false);
+        return new String[] {"c++_shared", "rexruntime", mod ? ModFolder.LIBRARY : "main"};
+    }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {

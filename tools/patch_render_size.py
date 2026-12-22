@@ -27,7 +27,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GEN = os.path.join(ROOT, 'generated', 'default')
+GEN = os.path.join(ROOT, *(['generated', 'reborn'] if '--reborn' in sys.argv else []), 'generated', 'default')  # --reborn: the mod's code
 LIST = os.path.join(ROOT, 'tools', 'render_size_redirects.json')
 TAG = '  // ufc3 patch_render_size'
 LOAD = re.compile(r'^\t// (lwz r\d+,(164|168)\(r\d+\))\s*$')

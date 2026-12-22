@@ -23,3 +23,8 @@ img.bin
 *.bak
 __pycache__/
 /profiles/
+
+# Undisputed Reborn mod files (third-party, never published)
+/UFC Undisputed Reborn*/
+/Reborn Client.exe
+/SETUP.txt
