@@ -12,7 +12,7 @@ ROOT = "out/android/apk-obj/classes/com/recomp/ufc3/"
 PORTUGUESE = re.compile(r"[À-ÿ]|^[A-Z][A-Z ().:%-]{3,}$|^[A-Z][a-z]+( [a-zA-Z(]+)*(\.\.\.)?$|\b(o|a|os|as|de|do|da|para|com|em|que|nao|sem)\b")
 # Not texts of the screen: log lines, layout file words, XML-ish and game names.
 IGNORE = re.compile(r"^(sem |nao |trial|falhou|extracao|jogar: |o jogador|touch|HIDE|SHOW|SIZE|LSTICK|RSTICK|DPAD|BACK|START|GRAPPLE|MENUS|SAVES|MODS|"
-                    r"UPSCALING|TRUE NATIVE|Upscaling SGSR|LIVE|PIRS|US-ASCII|com\.recomp|argumentos do jogo|taxa da |(CPU|GPU|RAM|SET) $|FPS --|UFC Undisputed 3|Undisputed Reborn|Android/|bigger|/|--|[a-z_./]+$)")
+                    r"UPSCALING|TRUE NATIVE|Upscaling SGSR|LIVE|PIRS|US-ASCII|English$|com\.recomp|argumentos do jogo|taxa da |(CPU|GPU|RAM|SET) $|FPS --|UFC Undisputed 3|Undisputed Reborn|Android/|bigger|/|--|[a-z_./]+$)")
 
 
 def constants(path):

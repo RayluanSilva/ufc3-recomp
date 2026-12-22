@@ -350,7 +350,7 @@ public class LauncherActivity extends Activity {
                 "texture_filter", new String[] {"Padrão", "8x", "16x"}, new String[] {"-1", "4", "5"}, "-1");
         section("IDIOMA");
         choice("Idioma do launcher", "Automático = português num celular em português, inglês nos outros.", Lang.PREF,
-                new String[] {"Automático", "Português", "Inglês"}, new String[] {"auto", "pt", "en"}, "auto");
+                new String[] {"Automático", "Português (Brasil)", "English"}, new String[] {"auto", "pt", "en"}, "auto");
         choice("Idioma do jogo", "Automático = o do celular, se o jogo tiver (senão inglês).", "language",
                 new String[] {"Automático", "Inglês", "Francês", "Alemão", "Espanhol", "Italiano", "Português"},
                 new String[] {"auto", "1", "4", "3", "5", "6", "9"}, "auto");

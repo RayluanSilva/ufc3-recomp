@@ -177,6 +177,7 @@ final class Lang {
         p("IDIOMA", "LANGUAGE");
         p("Idioma do launcher", "Launcher language");
         p("Automático = português num celular em português, inglês nos outros.", "Automatic = Portuguese on a phone set to Portuguese, English on the others.");
+        p("Português (Brasil)", "Português (Brasil)");  // each language by its own name
         p("Idioma do jogo", "Game language");
         p("Automático = o do celular, se o jogo tiver (senão inglês).", "Automatic = the phone's, if the game has it (otherwise English).");
         p("Inglês", "English");

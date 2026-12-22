@@ -10,7 +10,6 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
-#include "match_phase.h"
 
 REXCVAR_DEFINE_BOOL(ufc3_perf_defaults, true, "UFC3", "Apply the recovered generic performance flags at start");
 REXCVAR_DEFINE_BOOL(ufc3_true_native, false, "UFC3",
@@ -290,7 +289,7 @@ void LogModifiedFlags() {
 }
 
 // Shadows off, the fight itself (measured 2026-12-08, 720p, Adreno 830: GPU ~18-19 -> ~15-16 ms on top of the pair skip,
-// picture unchanged): while a round is fought (mode word 0x833CE4D4 = 0x6C, match phase 0x83578D74 = 9) the listed shaders'
+// picture unchanged): while a round is fought (mode word 0x833CE4D4 = 0x6C, screen_navi.cpp's InFight) the listed shaders'
 // draws are skipped into every surface they use then (SDK gpu_debug_skip_pitches; census: the shadow maps 560/280, the
 // depth-only B6C9863F pre-pass at 1280 and 640, and 1E6883FC's small targets 80-400). NOT before the round: on select, the
 // VS screen, the entrance and between rounds these shaders draw the fighters and their skin maps (skipping there gave
@@ -299,12 +298,13 @@ void LogModifiedFlags() {
 // stays 9 between rounds, where the corner screen draws the fighters with these shaders (three copies of the picture).
 REXCVAR_DEFINE_STRING(ufc3_fight_skip_pitches, "560,280,80,120,160,200,240,320,400", "UFC3",
                       "Shadows off: surface pitches skipped for the shadow shaders while a round is fought. Live");
+bool InFight();  // screen_navi.cpp
 void SyncShadows(const uint8_t* base) {
   if (REXCVAR_GET(ufc3_shadows) || rex::cvar::GetFlagByName("ufc3_d3d_owned") == "true") return;
   static int last = -1;
   static std::string last_list;
   auto load = [&](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + a)); };
-  const int fight = load(0x833CE4D4u) == 0x6C && ufc3::MatchPhase(base) == 9 ? 1 : 0;
+  const int fight = load(0x833CE4D4u) == 0x6C && InFight() ? 1 : 0;
   const std::string list = REXCVAR_GET(ufc3_fight_skip_pitches);
   if (fight == last && list == last_list) return;
   if (!rex::cvar::SetFlagByName("gpu_debug_skip_pitches", fight ? list : "")) return;
