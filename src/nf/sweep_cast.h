@@ -34,7 +34,7 @@
 //   registers or FP modes; 135 of the original's 136 branch sides hit (not hit: a node count of exactly -16).
 //   Speed (same harness, empty callees, 24..200 nodes): about 3x (e.g. 60 nodes 7.2 -> 2.2 us, 200 nodes 28 -> 8.5 us).
 //
-// --ufc3_nf_sweep_cast = off | lean (default off: only the offline check covers it).
+// --ufc3_nf_sweep_cast = off | lean (default lean since v0.2.4: offline check + fights played with it on).
 
 #pragma once
 

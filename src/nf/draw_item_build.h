@@ -28,7 +28,8 @@
 // Not reproduced (lean): the dead stack, the volatile registers left, r4..r10 leftovers at indirect calls (not arguments).
 //
 // Verify in game: only for a context that records (C+456 == [0x833B98B8] + 144: the callees then write only C and its buffer).
-//   The virtual getters (textures, +76 of O+304) run twice then; that they have no side effects is not proven, so the default is off.
+//   The virtual getters (textures, +76 of O+304) run twice then; that they have no side effects is not proven, so
+//   there is no in-game verify by default; default lean since v0.2.4 (offline check + fights played with it on).
 //
 // Offline check (tools/equiv/equiv_draw_item_build.cpp on the phone, 2026-12-22): 2 x 25,000 cases (seeds 1, 2), 0 differences in
 //   memory, call log (arguments, order, memory at each call), r3, non-volatile registers and FP mode; every line of the original
