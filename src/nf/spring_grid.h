@@ -42,6 +42,7 @@
 
 #include "../native_fn.h"
 #include "cloth.h"
+#include "spring_watch.h"
 
 REXCVAR_DECLARE(std::string, ufc3_nf_spring_link);
 REXCVAR_DECLARE(std::string, ufc3_nf_spring_setup);
@@ -301,7 +302,10 @@ struct SetupSpec {
     out.Add(U32(base, o + 24), uint32_t(nodes) * 256u);
   }
   static void Native(PPCContext& ctx, uint8_t* base) { RunSetup(ctx, base); }
-  static void Lean(PPCContext& ctx, uint8_t* base) { RunSetup(ctx, base); }
+  static void Lean(PPCContext& ctx, uint8_t* base) {
+    nf_spring_watch::Grid(base, ctx.r3.u32);
+    RunSetup(ctx, base);
+  }
 };
 
 }  // namespace ufc3::nf_spring_grid

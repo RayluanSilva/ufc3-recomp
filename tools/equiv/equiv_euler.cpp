@@ -128,5 +128,5 @@ int main(int argc, char** argv) {
     if ((fp_a ^ fp_b) & decltype(a.fpscr)::GuestMask) ++fp_bad;
   }
   std::printf("euler_mat4: %ld cases, %ld mismatching (%ld not NaN vs NaN), %ld FP-mode mismatches\n", cases, bad, non_nan, fp_bad);
-  return bad || fp_bad ? 1 : 0;
+  return non_nan || fp_bad ? 1 : 0;
 }

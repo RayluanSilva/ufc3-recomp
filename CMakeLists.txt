@@ -35,6 +35,11 @@ set(UFC3_SOURCES
     src/nf/ak_limiter.hooks.cpp  # native Wwise 5.1 peak limiter sub_82FA6AE0 (audio)
     src/nf/spring_grid.hooks.cpp  # native spring grid link force sub_82DD72A0 + setup sub_82DD8228
     src/nf/cloth_solve.hooks.cpp  # native cloth distance constraints sub_82660C18 + plane contacts sub_826934C0
+    src/nf/cloth_step.hooks.cpp  # native cloth particle copy + sphere push sub_826595F8 + point constraint sub_826600B8
+    src/nf/cloth_mesh.hooks.cpp  # native cloth two-bone vertex transform sub_82663618 + four surface probes sub_8265D388
+    src/nf/spring_step.hooks.cpp  # native spring grid object step sub_82DD6BA0 + box test sub_82CFCE78
+    src/nf/small_vmx.hooks.cpp  # native point transform sub_8273FC90 + vertex shader constants sub_82371440
+    src/nf/ak_dsp.hooks.cpp  # native Vorbis inverse MDCT sub_82F9EFB8 + mono int16 resampler sub_82F73420 (audio)
     # TRUE NATIVE: the D3D-layer stack ported from wwe2k14-recomp (src/tn/PORT_*.md), off unless ufc3_d3d_owned
     src/tn/cvars_draw.cpp
     src/tn/cvars_copy.cpp
