@@ -617,7 +617,7 @@ public final class TouchPad {
         return selected >= 0 && !cluster(controls[selected].id);
     }
     private String editLabel(int k) {
-        if (k == EDIT_SET) return "TELA: " + kSetTitles[editSet] + "  ▶";
+        if (k == EDIT_SET) return Lang.f("TELA: %s  ▶", Lang.t(kSetTitles[editSet]));
         if (k == EDIT_HIDE) return selected >= 0 && controls[selected].off ? "MOSTRAR BOTÃO" : "OCULTAR BOTÃO";
         return kEditLabels[k];
     }
@@ -970,7 +970,7 @@ public final class TouchPad {
             float pad = size * 0.35f, hw = size * 0.32f * (word.length() + 2);
             int col = g == G_ALT ? 0xFFE8A23A : g == G_TEC ? 0xFFA06EE6 : 0xFF3B8EDE;
             p.roundRect(c.cx - hw, ty - size * 0.75f - pad, c.cx + hw, ty + size * 0.45f + pad, size * 0.5f, a(col, 1f) | 0xE0000000, true, 0);
-            p.text((upArrow ? "▲ " : "▼ ") + word, c.cx, ty, size, 0xFFFFFFFF);
+            p.text((upArrow ? "▲ " : "▼ ") + Lang.t(word), c.cx, ty, size, 0xFFFFFFFF);
         }
     }
 

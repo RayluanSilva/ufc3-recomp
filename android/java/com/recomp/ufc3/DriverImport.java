@@ -36,7 +36,7 @@ final class DriverImport {
 
     private static Result fail(String message) {
         Result r = new Result();
-        r.message = message;
+        r.message = Lang.t(message);
         return r;
     }
 
@@ -77,12 +77,12 @@ final class DriverImport {
                 library = meta != null ? field(meta, "libraryName") : "";
                 if (library.isEmpty()) {
                     if (libs.size() != 1)
-                        return fail(libs.isEmpty() ? "Nenhum driver (.so) em " + file
-                                                   : "Vários .so em " + file + " e nenhum meta.json dizendo qual é o driver");
+                        return fail(Lang.f(libs.isEmpty() ? "Nenhum driver (.so) em %s"
+                                                   : "Vários .so em %s e nenhum meta.json dizendo qual é o driver", file));
                     library = libs.get(0);
                 }
                 library = safeName(baseName(library));
-                if (!new File(staging, library).isFile()) return fail(file + ": o meta.json dele aponta " + library + ", que não está no pacote");
+                if (!new File(staging, library).isFile()) return fail(Lang.f("%s: o meta.json dele aponta %s, que não está no pacote", file, library));
                 name = meta != null ? field(meta, "name") : "";
                 if (name.isEmpty()) name = stem(file);
                 if (meta != null) {
@@ -91,10 +91,10 @@ final class DriverImport {
                     author = field(meta, "author");
                 }
             } else {
-                return fail(file + " não é um driver: escolha um .zip de driver ou um .so");
+                return fail(Lang.f("%s não é um driver: escolha um .zip de driver ou um .so", file));
             }
             String why = checkLibrary(new File(staging, library));
-            if (why != null) return fail(library + " " + why);
+            if (why != null) return fail(library + " " + Lang.t(why));
 
             // The folder: the driver's name, made safe, plus a number when it is taken.
             String base = safeName(name.toLowerCase(Locale.ROOT).replace(' ', '_'));
@@ -117,10 +117,10 @@ final class DriverImport {
             Result r = new Result();
             r.ok = true;
             r.folder = dest.getName();
-            r.message = "Driver adicionado e escolhido: " + name;
+            r.message = Lang.f("Driver adicionado e escolhido: %s", name);
             return r;
         } catch (IOException e) {
-            return fail("Não deu para ler " + baseName(displayName) + ": " + e.getMessage());
+            return fail(Lang.f("Não deu para ler %s: %s", baseName(displayName), e.getMessage()));
         } finally {
             deleteTree(staging);  // left only after a failure (renamed away on success)
         }

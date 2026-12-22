@@ -69,7 +69,7 @@ final class SaveZip {
                 if (name.startsWith("user/")) name = name.substring(5);
                 if (name.isEmpty()) continue;
                 File out = new File(dir, name);
-                if (!out.getCanonicalPath().startsWith(root)) throw new IOException("caminho inválido no .zip: " + e.getName());
+                if (!out.getCanonicalPath().startsWith(root)) throw new IOException(Lang.f("caminho inválido no .zip: %s", e.getName()));
                 if (e.isDirectory()) { out.mkdirs(); continue; }
                 out.getParentFile().mkdirs();
                 try (OutputStream o = new FileOutputStream(out)) { copy(z, o); }
@@ -94,8 +94,8 @@ final class SaveZip {
         int n = unzipTo(in, tmp);
         File before = new File(parent, "user.before_" + why);
         deleteTree(before);
-        if (user.exists() && !user.renameTo(before)) throw new IOException("não deu para separar o save atual");
-        if (!tmp.renameTo(user)) throw new IOException("não deu para pôr o save novo (o antigo está em " + before + ")");
+        if (user.exists() && !user.renameTo(before)) throw new IOException(Lang.t("não deu para separar o save atual"));
+        if (!tmp.renameTo(user)) throw new IOException(Lang.f("não deu para pôr o save novo (o antigo está em %s)", before));
         return n;
     }
 

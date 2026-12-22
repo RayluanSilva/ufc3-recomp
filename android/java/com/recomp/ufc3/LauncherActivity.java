@@ -99,6 +99,7 @@ public class LauncherActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        Lang.init(this);
         dlcDir().mkdirs();
         gameDir().mkdirs();
         modsDir().mkdirs();
@@ -113,7 +114,7 @@ public class LauncherActivity extends Activity {
             trialFile().delete();
             if (!bad.isEmpty() && !driverMark(bad).equals(prefs.getString("driver_ok", ""))) {
                 prefs.edit().putString("driver", "").apply();
-                toast("O jogo não chegou a rodar com o driver " + driverName(new File(driversDir(), bad)) + ": voltei para o driver do celular.");
+                toast(Lang.f("O jogo não chegou a rodar com o driver %s: voltei para o driver do celular.", driverName(new File(driversDir(), bad))));
             }
         }
         buildUi();
@@ -145,11 +146,11 @@ public class LauncherActivity extends Activity {
             askedUsbIso = true;
             File iso = gameIso();
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Extrair " + iso.getName() + "?")
-                    .setMessage("O launcher extrai a imagem de disco para a pasta do jogo (o mesmo formato da pasta extraída, com o default.xex e a pasta DAT). "
-                            + "Precisa de espaço livre do tamanho do jogo (~7 GB). Depois você pode apagar o .iso.")
-                    .setPositiveButton("EXTRAIR", (d, w) -> extractUsbIso(iso))
-                    .setNegativeButton("Agora não", null)
+                    .setTitle(Lang.f("Extrair %s?", iso.getName()))
+                    .setMessage(Lang.t("O launcher extrai a imagem de disco para a pasta do jogo (o mesmo formato da pasta extraída, com o default.xex e a pasta DAT). "
+                            + "Precisa de espaço livre do tamanho do jogo (~7 GB). Depois você pode apagar o .iso."))
+                    .setPositiveButton(Lang.t("EXTRAIR"), (d, w) -> extractUsbIso(iso))
+                    .setNegativeButton(Lang.t("Agora não"), null)
                     .show();
         }
     }
@@ -262,22 +263,22 @@ public class LauncherActivity extends Activity {
     private void refreshStatus() {
         if (status == null) return;
         String s;
-        if (modOn()) s = modReady() ? "Mod ligado: " + modName() : "Mod ligado, mas a pasta dele não está acessível (MODS)";
+        if (modOn()) s = modReady() ? Lang.f("Mod ligado: %s", modName()) : "Mod ligado, mas a pasta dele não está acessível (MODS)";
         else if (extracted()) s = "Arquivos do jogo: pasta extraída";
-        else if (gameUri() != null) s = "Arquivos do jogo: " + prefs.getString("game_name", "arquivo escolhido");
-        else if (gameIso() != null) s = "Arquivos do jogo: " + gameIso().getName() + " (USB)";
+        else if (gameUri() != null) s = Lang.f("Arquivos do jogo: %s", prefs.getString("game_name", Lang.t("arquivo escolhido")));
+        else if (gameIso() != null) s = Lang.f("Arquivos do jogo: %s (USB)", gameIso().getName());
         else s = "Escolha os arquivos do jogo para jogar";
         int dlc = dlcPacks().size() - offSet().size();
-        if (!(modOn() && modKind().equals(ModFolder.REBORN)) && prefs.getBoolean("dlc", true) && dlc > 0) s += "  ·  DLC: " + dlc + " pacote(s)";
-        status.setText(s);
+        if (!(modOn() && modKind().equals(ModFolder.REBORN)) && prefs.getBoolean("dlc", true) && dlc > 0) s = Lang.t(s) + Lang.f("  ·  DLC: %s pacote(s)", dlc);
+        status.setText(Lang.t(s));
     }
 
     private void pageGame() {
         section("SEU JOGO");
         String state;
-        if (extracted()) state = "Pronto: pasta do jogo extraída\nEm " + gameDir().getAbsolutePath();
-        else if (gameUri() != null) state = "Pronto: " + prefs.getString("game_name", "arquivo") + "\nO arquivo que você escolheu. O app mantém a permissão para lê-lo.";
-        else if (gameIso() != null) state = "Pronto: " + gameIso().getName() + "\nImagem de disco (.iso) da pasta do USB (abaixo).";
+        if (extracted()) state = Lang.f("Pronto: pasta do jogo extraída\nEm %s", gameDir().getAbsolutePath());
+        else if (gameUri() != null) state = Lang.f("Pronto: %s\nO arquivo que você escolheu. O app mantém a permissão para lê-lo.", prefs.getString("game_name", Lang.t("arquivo")));
+        else if (gameIso() != null) state = Lang.f("Pronto: %s\nImagem de disco (.iso) da pasta do USB (abaixo).", gameIso().getName());
         else state = "Nenhum arquivo do jogo ainda";
         card(state);
         note("O seu próprio UFC Undisputed 3 de Xbox 360 (o disco, sem atualização), como imagem de disco (.iso) ou a pasta extraída (com o default.xex e a pasta DAT). Nada do jogo vem com o app.\n"
@@ -290,7 +291,7 @@ public class LauncherActivity extends Activity {
         page.addView(pick, lp());
         if (gameIso() != null && !extracted()) {
             File iso = gameIso();
-            Button ex = button("EXTRAIR " + iso.getName().toUpperCase(Locale.ROOT), false);
+            Button ex = button(Lang.f("EXTRAIR %s", iso.getName().toUpperCase(Locale.ROOT)), false);
             ex.setOnClickListener(v -> extractUsbIso(iso));
             page.addView(ex, lp());
         }
@@ -348,6 +349,8 @@ public class LauncherActivity extends Activity {
         choice("Filtro de texturas", "Padrão = o do próprio jogo. 8x e 16x deixam o octógono e o chão mais nítidos de longe.",
                 "texture_filter", new String[] {"Padrão", "8x", "16x"}, new String[] {"-1", "4", "5"}, "-1");
         section("IDIOMA");
+        choice("Idioma do launcher", "Automático = português num celular em português, inglês nos outros.", Lang.PREF,
+                new String[] {"Automático", "Português", "Inglês"}, new String[] {"auto", "pt", "en"}, "auto");
         choice("Idioma do jogo", "Automático = o do celular, se o jogo tiver (senão inglês).", "language",
                 new String[] {"Automático", "Inglês", "Francês", "Alemão", "Espanhol", "Italiano", "Português"},
                 new String[] {"auto", "1", "4", "3", "5", "6", "9"}, "auto");
@@ -445,7 +448,7 @@ public class LauncherActivity extends Activity {
             row.addView(t);
             LinearLayout line = new LinearLayout(this);
             Switch sw = new Switch(this);
-            sw.setText("Ligado");
+            sw.setText(Lang.t("Ligado"));
             sw.setTextColor(TEXT);
             sw.setChecked(!off.contains(f.getName()));
             sw.setOnCheckedChangeListener((b, on) -> {
@@ -474,7 +477,7 @@ public class LauncherActivity extends Activity {
         int[] n = new int[1];
         long size = SaveZip.size(userDir(), n);
         card(n[0] == 0 ? "Nenhum save ainda (o jogo cria um na primeira vez que salva)."
-                : n[0] + " arquivos, " + String.format(Locale.ROOT, "%.1f MB", size / 1048576.0));
+                : Lang.f("%s arquivos, %s", n[0], String.format(Locale.ROOT, "%.1f MB", size / 1048576.0)));
         Button exp = button("EXPORTAR SAVE (.ZIP)", false);
         exp.setOnClickListener(v -> {
             if (n[0] == 0) { toast("Nenhum save para exportar"); return; }
@@ -495,13 +498,13 @@ public class LauncherActivity extends Activity {
             final int idx = i;
             File s = snaps[i];
             LinearLayout row = cardBox();
-            row.addView(text("Cópia " + (i + 1) + (i == 0 ? " (a mais nova)" : "") + "\n"
+            row.addView(text(Lang.f(i == 0 ? "Cópia %s (a mais nova)" : "Cópia %s", i + 1) + "\n"
                     + new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ROOT).format(new Date(s.lastModified())), 13, TEXT));
             Button r = button("RESTAURAR ESTA CÓPIA", false);
             r.setOnClickListener(v -> {
                 if (confirmSnapshot != idx) {
                     confirmSnapshot = idx;
-                    r.setText("TOQUE DE NOVO PARA RESTAURAR A CÓPIA " + (idx + 1));
+                    r.setText(Lang.f("TOQUE DE NOVO PARA RESTAURAR A CÓPIA %s", idx + 1));
                     return;
                 }
                 runJob("Restaurando...", () -> {
@@ -519,7 +522,7 @@ public class LauncherActivity extends Activity {
     private boolean modBuilt() { return new File(getApplicationInfo().nativeLibraryDir, "lib" + ModFolder.LIBRARY + ".so").isFile(); }
     private String modPath() { return prefs.getString("mod_path", ""); }
     private String modKind() { return prefs.getString("mod_kind", ModFolder.REBORN); }
-    private String modName() { return prefs.getString("mod_name", ModFolder.VERSION); }
+    private String modName() { return ModFolder.describe(prefs.getString("mod_name", ModFolder.VERSION), prefs.getInt("mod_files", 0)); }
     boolean modOn() { return prefs.getBoolean("mod_on", false) && !modPath().isEmpty() && (modBuilt() || !modKind().equals(ModFolder.REBORN)); }
     private boolean modReady() { return ModFolder.ready(modKind(), modPath(), extracted() ? gameDir() : null); }
     private File modView() { return new File(getFilesDir(), "mod_view"); }  // links need the app's internal storage
@@ -535,15 +538,15 @@ public class LauncherActivity extends Activity {
             return;
         }
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Permitir acesso à pasta do mod")
-                .setMessage("Para ler os arquivos do mod direto da pasta, sem copiar 28 GB, o Android exige o \"acesso a todos os arquivos\". "
-                        + "Ligue a chave na próxima tela e volte. O app só lê a pasta escolhida.")
-                .setPositiveButton("ABRIR", (d, w) -> {
+                .setTitle(Lang.t("Permitir acesso à pasta do mod"))
+                .setMessage(Lang.t("Para ler os arquivos do mod direto da pasta, sem copiar 28 GB, o Android exige o \"acesso a todos os arquivos\". "
+                        + "Ligue a chave na próxima tela e volte. O app só lê a pasta escolhida."))
+                .setPositiveButton(Lang.t("ABRIR"), (d, w) -> {
                     Uri pkg = Uri.parse("package:" + getPackageName());
                     try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)); }
                     catch (Exception e) { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
                 })
-                .setNegativeButton("Agora não", (d, w) -> prefs.edit().remove("mod_pending").apply())
+                .setNegativeButton(Lang.t("Agora não"), (d, w) -> prefs.edit().remove("mod_pending").apply())
                 .show();
     }
 
@@ -552,10 +555,10 @@ public class LauncherActivity extends Activity {
         runJob("Conferindo o mod...", () -> {
             ModFolder m = ModFolder.open(chosen, extracted() ? gameDir() : null);
             if (m.kind.equals(ModFolder.REBORN) && !modBuilt())
-                throw new java.io.IOException("Este APK foi montado sem o código do " + ModFolder.VERSION);
-            prefs.edit().putString("mod_path", m.dir.getAbsolutePath()).putString("mod_kind", m.kind).putString("mod_name", m.describe())
+                throw new java.io.IOException(Lang.f("Este APK foi montado sem o código do %s", ModFolder.VERSION));
+            prefs.edit().putString("mod_path", m.dir.getAbsolutePath()).putString("mod_kind", m.kind).putString("mod_name", m.name()).putInt("mod_files", m.replaced)
                     .putBoolean("mod_on", true).apply();
-            return m.describe() + ": pronto e ligado";
+            return Lang.f("%s: pronto e ligado", m.describe());
         }, () -> { showPage(PAGE_MODS); refreshStatus(); });
     }
 
@@ -563,11 +566,11 @@ public class LauncherActivity extends Activity {
         section("MOD ESCOLHIDO");
         boolean have = !modPath().isEmpty();
         card(!have ? "Nenhuma pasta escolhida"
-                : (modReady() ? (modOn() ? "Ligado: o JOGAR abre o mod" : "Desligado: o JOGAR abre o jogo original") : "A pasta não está acessível") + "\n" + modName() + "\n" + modPath());
+                : Lang.t(modReady() ? (modOn() ? "Ligado: o JOGAR abre o mod" : "Desligado: o JOGAR abre o jogo original") : "A pasta não está acessível") + "\n" + modName() + "\n" + modPath());
         if (have) {
             LinearLayout row = cardBox();
             Switch sw = new Switch(this);
-            sw.setText("Jogar com o mod");
+            sw.setText(Lang.t("Jogar com o mod"));
             sw.setTextColor(TEXT);
             sw.setChecked(prefs.getBoolean("mod_on", false));
             sw.setOnCheckedChangeListener((b, on) -> {
@@ -585,12 +588,12 @@ public class LauncherActivity extends Activity {
         pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_MOD));
         page.addView(pick, lp());
         note("Basta a pasta do mod: copie para o celular e escolha ela aqui. O app descobre o tipo e liga. Nada é copiado nem alterado, e o jogo original continua como está.");
-        note("• " + ModFolder.VERSION + (modBuilt() ? " (pasta com o default.xex e a DAT, ~28 GB): não precisa do jogo original.\n" : ": este APK foi montado sem o código dele.\n")
-                + "• Jogo modificado, com o default.xex original: a pasta inteira.\n"
+        note(Lang.f(modBuilt() ? "• %s (pasta com o default.xex e a DAT, ~28 GB): não precisa do jogo original.\n" : "• %s: este APK foi montado sem o código dele.\n", ModFolder.VERSION)
+                + Lang.t("• Jogo modificado, com o default.xex original: a pasta inteira.\n"
                 + "• Só os arquivos trocados (uma pasta DAT ou o que vai dentro dela): precisa do seu jogo extraído em ARQUIVOS DO JOGO.\n"
-                + "Outros mods que mudam o default.xex não funcionam: o código deles precisa ser recompilado no PC.");
+                + "Outros mods que mudam o default.xex não funcionam: o código deles precisa ser recompilado no PC."));
         note("Textos que o mod só mudou em inglês (nomes de lutadores, por exemplo) aparecem também no idioma escolhido para o jogo, no texto do mod.");
-        note("O " + ModFolder.VERSION + " tem saves próprios e não usa os pacotes de DLC. Só funciona offline. Nada do mod vem com o app: use a sua cópia, dos autores dele.");
+        note(Lang.f("O %s tem saves próprios e não usa os pacotes de DLC. Só funciona offline. Nada do mod vem com o app: use a sua cópia, dos autores dele.", ModFolder.VERSION));
         section("OU COPIE PELO USB");
         note("Copie a pasta do mod para dentro desta e toque em PROCURAR (assim não precisa de permissão):");
         card(modsDir().getAbsolutePath());
@@ -600,7 +603,7 @@ public class LauncherActivity extends Activity {
         if (have) {
             Button forget = button("ESQUECER ESTA PASTA", false);
             forget.setOnClickListener(v -> {
-                prefs.edit().remove("mod_path").remove("mod_on").remove("mod_kind").remove("mod_name").apply();
+                prefs.edit().remove("mod_path").remove("mod_on").remove("mod_kind").remove("mod_name").remove("mod_files").apply();
                 showPage(PAGE_MODS);
                 refreshStatus();
             });
@@ -748,7 +751,7 @@ public class LauncherActivity extends Activity {
             List<Uri> uris = new ArrayList<>();
             if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
             else if (data.getData() != null) uris.add(data.getData());
-            runJob("Copiando " + uris.size() + " pacote(s)...", () -> {
+            runJob(Lang.f("Copiando %s pacote(s)...", uris.size()), () -> {
                 for (Uri u : uris) {
                     String n = displayName(u).replaceAll("[\\\\/:*?\"<>|]", "_");
                     File part = new File(dlcDir(), n + ".part");
@@ -757,16 +760,16 @@ public class LauncherActivity extends Activity {
                     }
                     File dst = new File(dlcDir(), n);
                     dst.delete();
-                    if (!part.renameTo(dst)) throw new java.io.IOException("não deu para criar " + dst);
+                    if (!part.renameTo(dst)) throw new java.io.IOException(Lang.f("não deu para criar %s", dst));
                 }
-                return uris.size() + " pacote(s) adicionado(s)";
+                return Lang.f("%s pacote(s) adicionado(s)", uris.size());
             }, () -> { showPage(3); refreshStatus(); });
         } else if (req == REQ_EXPORT && data.getData() != null) {
             Uri u = data.getData();
             runJob("Exportando o save...", () -> {
                 int n;
                 try (OutputStream out = cr.openOutputStream(u)) { n = SaveZip.zip(userDir(), out); }
-                return "Save exportado (" + n + " arquivos)";
+                return Lang.f("Save exportado (%s arquivos)", n);
             }, null);
         } else if (req == REQ_DRIVER && data.getData() != null) {
             Uri u = data.getData();
@@ -783,7 +786,7 @@ public class LauncherActivity extends Activity {
             runJob("Importando o save...", () -> {
                 int n;
                 try (InputStream in = cr.openInputStream(u)) { n = SaveZip.importZip(in, userDir()); }
-                return "Save importado (" + n + " arquivos)";
+                return Lang.f("Save importado (%s arquivos)", n);
             }, () -> showPage(4));
         }
     }
@@ -858,7 +861,7 @@ public class LauncherActivity extends Activity {
             if (c != null && c.moveToFirst()) return c.getString(0);
         } catch (Exception ignored) {}
         String s = u.getLastPathSegment();
-        return s != null ? s : "arquivo";
+        return s != null ? s : Lang.t("arquivo");
     }
 
     // ---------------------------------------------------------------- background jobs
@@ -868,11 +871,11 @@ public class LauncherActivity extends Activity {
     private void extractUsbIso(File iso) {
         extractIso(iso.getName(), () -> ParcelFileDescriptor.open(iso, ParcelFileDescriptor.MODE_READ_ONLY), () -> ui.post(() ->
                 new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("Apagar " + iso.getName() + "?")
-                        .setMessage("O jogo já está extraído e roda da pasta. O .iso não é mais necessário e ocupa "
-                                + String.format(Locale.ROOT, "%.1f GB", iso.length() / 1073741824.0) + ".")
-                        .setPositiveButton("APAGAR", (d, w) -> { iso.delete(); showPage(0); refreshStatus(); })
-                        .setNegativeButton("Manter", null)
+                        .setTitle(Lang.f("Apagar %s?", iso.getName()))
+                        .setMessage(Lang.f("O jogo já está extraído e roda da pasta. O .iso não é mais necessário e ocupa %s.",
+                                String.format(Locale.ROOT, "%.1f GB", iso.length() / 1073741824.0)))
+                        .setPositiveButton(Lang.t("APAGAR"), (d, w) -> { iso.delete(); showPage(0); refreshStatus(); })
+                        .setNegativeButton(Lang.t("Manter"), null)
                         .show()));
     }
 
@@ -882,7 +885,7 @@ public class LauncherActivity extends Activity {
         if (busy) { toast("Espere a cópia anterior terminar"); return; }
         busy = true;
         AtomicBoolean cancel = new AtomicBoolean();
-        TextView msg = text("Lendo " + name + "...", 14, TEXT);
+        TextView msg = text(Lang.f("Lendo %s...", name), 14, TEXT);
         msg.setPadding(dp(20), dp(12), dp(20), dp(4));
         android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
@@ -893,10 +896,10 @@ public class LauncherActivity extends Activity {
         bl.setMargins(dp(20), dp(4), dp(20), dp(12));
         box.addView(bar, bl);
         AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Extraindo o jogo").setView(box).setCancelable(false)
-                .setNegativeButton("CANCELAR", null).create();
+                .setTitle(Lang.t("Extraindo o jogo")).setView(box).setCancelable(false)
+                .setNegativeButton(Lang.t("CANCELAR"), null).create();
         dlg.show();
-        dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { cancel.set(true); msg.setText("Cancelando..."); });
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { cancel.set(true); msg.setText(Lang.t("Cancelando...")); });
         worker.execute(() -> {
             String result;
             long[] lastUi = {0};
@@ -904,13 +907,13 @@ public class LauncherActivity extends Activity {
                  FileChannel ch = in.getChannel()) {
                 IsoExtract iso = new IsoExtract(ch);
                 if (!iso.open()) {
-                    result = name + " não é uma imagem de Xbox 360 reconhecida; o jogo vai tentar abri-lo assim mesmo.";
+                    result = Lang.f("%s não é uma imagem de Xbox 360 reconhecida; o jogo vai tentar abri-lo assim mesmo.", name);
                 } else if (!iso.has("default.xex")) {
-                    result = name + " não tem o default.xex: não parece ser o disco do jogo.";
+                    result = Lang.f("%s não tem o default.xex: não parece ser o disco do jogo.", name);
                 } else {
                     long total = iso.totalBytes(), free = gameDir().getUsableSpace();
                     if (free < total + (200L << 20))
-                        throw new java.io.IOException(String.format(Locale.ROOT, "espaço insuficiente: precisa de %.1f GB, livre %.1f GB",
+                        throw new java.io.IOException(String.format(Locale.ROOT, Lang.t("espaço insuficiente: precisa de %.1f GB, livre %.1f GB"),
                                 total / 1073741824.0, free / 1073741824.0));
                     iso.extractTo(gameDir(), (done, all, file) -> {
                         long now = System.nanoTime();
@@ -919,12 +922,12 @@ public class LauncherActivity extends Activity {
                         ui.post(() -> {
                             if (cancel.get()) return;
                             bar.setProgress(all > 0 ? (int) (done * 1000 / all) : 0);
-                            msg.setText(String.format(Locale.ROOT, "%d%%  (%.1f de %.1f GB)\n%s", all > 0 ? done * 100 / all : 0,
+                            msg.setText(String.format(Locale.ROOT, Lang.t("%d%%  (%.1f de %.1f GB)\n%s"), all > 0 ? done * 100 / all : 0,
                                     done / 1073741824.0, all / 1073741824.0, file));
                         });
                     }, cancel);
                     if (onDone != null) onDone.run();
-                    result = "Jogo extraído: " + iso.fileCount() + " arquivos";
+                    result = Lang.f("Jogo extraído: %s arquivos", iso.fileCount());
                 }
             } catch (IsoExtract.Cancelled e) {
                 IsoExtract.deleteTree(new File(gameDir(), ".extracting"));
@@ -932,7 +935,7 @@ public class LauncherActivity extends Activity {
             } catch (Exception e) {
                 Log.e(TAG, "extracao falhou", e);
                 IsoExtract.deleteTree(new File(gameDir(), ".extracting"));
-                result = "Falhou: " + e.getMessage();
+                result = Lang.f("Falhou: %s", e.getMessage());
             }
             final String m = result;
             ui.post(() -> {
@@ -953,7 +956,7 @@ public class LauncherActivity extends Activity {
         if (what != null) toast(what);
         worker.execute(() -> {
             String msg;
-            try { msg = job.run(); } catch (Exception e) { Log.e(TAG, "falhou", e); msg = "Falhou: " + e.getMessage(); }
+            try { msg = job.run(); } catch (Exception e) { Log.e(TAG, "falhou", e); msg = Lang.f("Falhou: %s", e.getMessage()); }
             final String m = msg;
             ui.post(() -> {
                 busy = false;
@@ -972,7 +975,7 @@ public class LauncherActivity extends Activity {
     }
     private TextView text(String s, int sp, int color) {
         TextView t = new TextView(this);
-        t.setText(s);
+        t.setText(Lang.t(s));
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
         return t;
@@ -990,7 +993,7 @@ public class LauncherActivity extends Activity {
     }
     private Button button(String s, boolean primary) {
         Button b = new Button(this);
-        b.setText(s);
+        b.setText(Lang.t(s));
         b.setAllCaps(false);
         b.setTextColor(Color.WHITE);
         b.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1029,7 +1032,7 @@ public class LauncherActivity extends Activity {
     private void toggle(String label, String help, String key, boolean def) {
         LinearLayout c = cardBox();
         Switch sw = new Switch(this);
-        sw.setText(label);
+        sw.setText(Lang.t(label));
         sw.setTextColor(TEXT);
         sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         sw.setChecked(prefs.getBoolean(key, def));
@@ -1057,6 +1060,12 @@ public class LauncherActivity extends Activity {
             p.rightMargin = dp(6);
             b.setOnClickListener(x -> {
                 prefs.edit().putString(key, v).apply();
+                if (key.equals(Lang.PREF)) {  // the whole screen again, in the language chosen
+                    Lang.init(this);
+                    buildUi();
+                    refreshStatus();
+                    return;
+                }
                 for (int j = 0; j < bs.size(); j++) bs.get(j).setBackground(round(values[j].equals(v) ? RED : 0xFF2A2A30, 0));
             });
             bs.add(b);
@@ -1065,7 +1074,8 @@ public class LauncherActivity extends Activity {
         c.addView(hs);
         page.addView(c);
     }
-    private void slider(String label, String key, int min, int max, int def) {
+    private void slider(String name, String key, int min, int max, int def) {
+        final String label = Lang.t(name);
         LinearLayout c = cardBox();
         TextView t = text(label + ": " + prefs.getInt(key, def) + "%", 15, TEXT);
         c.addView(t);
@@ -1083,5 +1093,5 @@ public class LauncherActivity extends Activity {
         c.addView(sb);
         page.addView(c);
     }
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    private void toast(String s) { Toast.makeText(this, Lang.t(s), Toast.LENGTH_SHORT).show(); }
 }

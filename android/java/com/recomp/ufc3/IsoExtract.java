@@ -70,8 +70,8 @@ final class IsoExtract {
 
     private void readTable(long offset, long size, String prefix, int depth) throws IOException {
         if (size == 0) return;
-        if (depth > 64 || ++tables > 100000) throw new IOException("imagem danificada (pastas demais)");
-        if (size > 32L << 20 || offset + size > imageSize) throw new IOException("imagem danificada (tabela fora do arquivo)");
+        if (depth > 64 || ++tables > 100000) throw new IOException(Lang.t("imagem danificada (pastas demais)"));
+        if (size > 32L << 20 || offset + size > imageSize) throw new IOException(Lang.t("imagem danificada (tabela fora do arquivo)"));
         ByteBuffer t = read(offset, (int) size);
         boolean[] seen = new boolean[(int) (size / 4) + 1];
         walk(t, 0, prefix, depth, seen);
@@ -87,7 +87,7 @@ final class IsoExtract {
             if (left == 0xFFFF && right == 0xFFFF && t.getInt(at + 4) == -1) return;  // padding
             long sector = t.getInt(at + 4) & 0xFFFFFFFFL, size = t.getInt(at + 8) & 0xFFFFFFFFL;
             int attr = t.get(at + 12) & 0xFF, nameLen = t.get(at + 13) & 0xFF;
-            if (at + 14 + nameLen > t.limit()) throw new IOException("imagem danificada (nome fora da tabela)");
+            if (at + 14 + nameLen > t.limit()) throw new IOException(Lang.t("imagem danificada (nome fora da tabela)"));
             byte[] nb = new byte[nameLen];
             for (int k = 0; k < nameLen; k++) nb[k] = t.get(at + 14 + k);
             if (left != 0) walk(t, left, prefix, depth, seen);
@@ -99,7 +99,7 @@ final class IsoExtract {
                     items.add(new Item(path, dataAt, size, true));
                     readTable(dataAt, size, path, depth + 1);
                 } else {
-                    if (dataAt + size > imageSize) throw new IOException("imagem incompleta: " + path + " passa do fim do arquivo");
+                    if (dataAt + size > imageSize) throw new IOException(Lang.f("imagem incompleta: %s passa do fim do arquivo", path));
                     items.add(new Item(path, dataAt, size, false));
                 }
             }
@@ -112,7 +112,7 @@ final class IsoExtract {
     void extractTo(File dst, Progress p, java.util.concurrent.atomic.AtomicBoolean cancel) throws IOException {
         File tmp = new File(dst, ".extracting");
         deleteTree(tmp);
-        if (!tmp.mkdirs() && !tmp.isDirectory()) throw new IOException("não deu para criar " + tmp);
+        if (!tmp.mkdirs() && !tmp.isDirectory()) throw new IOException(Lang.f("não deu para criar %s", tmp));
         long total = totalBytes(), done = 0;
         ByteBuffer buf = ByteBuffer.allocateDirect(8 << 20);
         for (Item i : items) {
@@ -127,7 +127,7 @@ final class IsoExtract {
                     buf.clear();
                     if (left < buf.capacity()) buf.limit((int) left);
                     int n = ch.read(buf, pos);
-                    if (n <= 0) throw new IOException("fim inesperado da imagem em " + i.path);
+                    if (n <= 0) throw new IOException(Lang.f("fim inesperado da imagem em %s", i.path));
                     buf.flip();
                     while (buf.hasRemaining()) oc.write(buf);
                     pos += n; left -= n; done += n;
@@ -140,7 +140,7 @@ final class IsoExtract {
         if (top != null) for (File f : top) {
             File to = new File(dst, f.getName());
             deleteTree(to);
-            if (!f.renameTo(to)) throw new IOException("não deu para mover " + f.getName());
+            if (!f.renameTo(to)) throw new IOException(Lang.f("não deu para mover %s", f.getName()));
         }
         deleteTree(tmp);
     }
@@ -149,7 +149,7 @@ final class IsoExtract {
         ByteBuffer b = ByteBuffer.allocate(len).order(ByteOrder.LITTLE_ENDIAN);
         while (b.hasRemaining()) {
             int n = ch.read(b, pos + b.position());
-            if (n <= 0) throw new IOException("fim inesperado da imagem");
+            if (n <= 0) throw new IOException(Lang.t("fim inesperado da imagem"));
         }
         b.flip();
         return b;

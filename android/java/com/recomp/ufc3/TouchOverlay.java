@@ -799,7 +799,8 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             canvas.drawBitmap(atlas, src, rect, bitmapPaint);
             return true;
         }
-        @Override public void text(String s, float cx, float cy, float size, int argb) {
+        @Override public void text(String name, float cx, float cy, float size, int argb) {
+            final String s = Lang.t(name);
             set(argb, true, 0);
             paint.setTextSize(size);
             Paint.FontMetrics m = paint.getFontMetrics();

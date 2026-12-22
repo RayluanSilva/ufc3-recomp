@@ -11,7 +11,7 @@ gerado a partir do executável. Para usar, você precisa da sua própria cópia 
 | Pasta | Conteúdo |
 |---|---|
 | `src/` | Código do port: hooks do jogo, resolução abaixo de 720p, 30/60 fps por tela, sombras, navegação por telas, DLC, estatísticas |
-| `android/` | App Android: launcher (opções), atividade do jogo, controles na tela (2 esquemas: luta e menus/telas) |
+| `android/` | App Android: launcher (opções, em português e inglês: textos em `Lang.java`, conferidos por `tools/android/check_lang.py`), atividade do jogo, controles na tela (2 esquemas: luta e menus/telas) |
 | `tools/android/` | Scripts de build (jogo, APK) e gerador da skin dos botões (`make_skin.py`) |
 | `tools/reborn/` | Preparação do mod Undisputed Reborn para o codegen (junta os patches ao executável do mod) |
 | `config/` | Dicas para o codegen do ReXGlue |

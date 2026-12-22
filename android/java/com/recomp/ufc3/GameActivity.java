@@ -58,6 +58,7 @@ public class GameActivity extends SDLActivity {
         }
         args = buildArgs(files);
         Log.i(TAG, "argumentos do jogo: " + Arrays.toString(args));
+        Lang.init(this);
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
@@ -196,8 +197,8 @@ public class GameActivity extends SDLActivity {
                 ? new String[] {"Continuar jogando", "Mover controles", "Voltar para o launcher", "Sair"}
                 : new String[] {"Continuar jogando", "Voltar para o launcher", "Sair"};
         quitDialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Sair do jogo? O que não foi salvo será perdido.")
-                .setItems(items, (d, w) -> {
+                .setTitle(Lang.t("Sair do jogo? O que não foi salvo será perdido."))
+                .setItems(Lang.t(items), (d, w) -> {
                     String c = items[w];
                     if (c.equals("Mover controles")) overlay.startEdit(null);
                     else if (c.equals("Voltar para o launcher")) quit(true);
