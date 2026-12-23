@@ -8289,10 +8289,10 @@ index 9d2a8485..330329e1 100644
    // uintmax_t to ensure uint64_t and pointer alignment of all structures.
 diff --git a/include/rex/graphics/vulkan/native/native_renderer.h b/include/rex/graphics/vulkan/native/native_renderer.h
 new file mode 100644
-index 00000000..35e6f96b
+index 00000000..519b51e1
 --- /dev/null
 +++ b/include/rex/graphics/vulkan/native/native_renderer.h
-@@ -0,0 +1,3522 @@
+@@ -0,0 +1,3523 @@
 +#pragma once
 +/**
 + * The native renderer (wwe2k14 patch, Session 38).
@@ -11266,6 +11266,7 @@ index 00000000..35e6f96b
 +    // (ufc3, gpu_owned_start_depth_keep_record: a colour record resumed with a depth of its own - cleared to this value when its render pass begins.)
 +    bool depth_init = false;
 +    VkClearDepthStencilValue depth_init_value = {1.0f, 0};
++    bool depth_init_stencil_only = false;  // (gpu_owned_start_depth_keep_depth: its depth is the draw's own already, only the stencil is defined)
 +    // A defined start of our own (OwnedStartExtra): its image started cleared, its tiles are no truth image's - nothing
 +    // of it is claimed, nothing marked dirty, and a truth draw over its tiles does not concern it.
 +    bool edram_free = false;
@@ -133449,10 +133450,10 @@ index 00000000..31103e63
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/native/owned_start.cpp b/src/graphics/vulkan/native/owned_start.cpp
 new file mode 100644
-index 00000000..8d2d286e
+index 00000000..06e8081c
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_start.cpp
-@@ -0,0 +1,838 @@
+@@ -0,0 +1,852 @@
 +// wwe2k14 patch (Session 82, the owned match frame, P0): the pass starts the base cases (cleared, covered -
 +// OwnedTakeDraw) do not give. Docs: docs\native\OWNED_FRAME_DESIGN.md sections 0 and 3.2; CLAUDE.md hard rule 6
 +// (never keep a 360 quirk just to match it).
@@ -133510,6 +133511,10 @@ index 00000000..8d2d286e
 +REXCVAR_DEFINE_BOOL(gpu_owned_start_depth_keep_record, true, "GPU/Native",
 +                    "ufc3 patch (gpu_owned_start_depth_needs_clear): a depth start refused over an uncleared surface resumes the surface's colour record "
 +                    "(the picture) with a depth of its own, cleared at the pass start, instead of dropping the draw (the VS screen's fighters)");
++REXCVAR_DEFINE_BOOL(gpu_owned_start_depth_keep_depth, true, "GPU/Native",
++                    "ufc3 patch (gpu_owned_start_depth_keep_record): when the resumed pass, begun this frame, already holds the draw's depth and only lacks a "
++                    "defined stencil (a clear of colour and depth, draws without stencil, then the first stencil draw), only the stencil is defined: clearing "
++                    "the depth too lost that of everything drawn before (the first fighter's shorts behind his legs)");
 +REXCVAR_DEFINE_BOOL(gpu_owned_start_depth_opaque_cover, true, "GPU/Native",
 +                    "ufc3 patch (gpu_owned_start_depth_needs_clear): an opaque draw (blend ONE/ZERO, every channel written) covering the start's whole box "
 +                    "gets the defined start without the clear test - it replaces every pixel, so no picture is lost (the knockout / result screens' glow)");
@@ -134020,6 +134025,8 @@ index 00000000..8d2d286e
 +        const OwnedDeadDClearRec* dc = DeadDClearFor(draw.truth_depth, truth_claim_epoch_);
 +        uint32_t svalue = dc && dc->stencil_written ? dc->stencil : 0u, so = 0;
 +        if (StencilOnlyFor(OwnedSlotKey(draw.truth_depth).base, so)) svalue = so;
++        const bool keep_depth = REXCVAR_GET(gpu_owned_start_depth_keep_depth) && !dc && q.started && q.depth && !q.rec_depth_gone &&
++                                q.depth_slot == draw.truth_depth && q.frame == frame_;
 +        owned_pending_ = std::move(q);
 +        OwnedPass& rp = owned_pending_;
 +        rp.valid = true;
@@ -134032,6 +134039,14 @@ index 00000000..8d2d286e
 +        rp.draws_since_depth = 0;
 +        rp.depth_init = true;
 +        rp.depth_init_value = {dc ? dc->depth : 1.0f, svalue};
++        rp.depth_init_stencil_only = keep_depth;
++        if (keep_depth) {
++          static uint64_t kept_depth = 0;
++          if (++kept_depth <= 8 || (kept_depth & (kept_depth - 1)) == 0) {
++            REXGPU_INFO("[native][owned-only] frame {}: stencil defined in a pass that keeps its depth #{} (stencil {}): ps {:016X} surface {}/{}", frame_, kept_depth,
++                        svalue, draw.pixel_shader_hash, rp.base, kpitch);
++          }
++        }
 +        rp.graph_snap = false;
 +        static uint64_t kept = 0;
 +        if (++kept <= 8 || (kept & (kept - 1)) == 0) {
@@ -134293,7 +134308,7 @@ index 00000000..8d2d286e
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_steps.cpp b/src/graphics/vulkan/native/owned_steps.cpp
 new file mode 100644
-index 00000000..f4537d98
+index 00000000..d4b67045
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_steps.cpp
 @@ -0,0 +1,9197 @@
@@ -136180,12 +136195,12 @@ index 00000000..f4537d98
 +    p.started = true;
 +    if (p.depth_init && p.depth) {  // (ufc3, gpu_owned_start_depth_keep_record: the depth the resumed colour record was given, defined before its first draw)
 +      VkClearAttachment c = {};
-+      c.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | (p.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
++      c.aspectMask = (p.depth_init_stencil_only ? 0u : VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)) | (p.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
 +      c.clearValue.depthStencil = p.depth_init_value;
 +      const VkClearRect cr = {{{0, 0}, {o.width, o.height}}, 0, 1};
 +      cb.CmdVkClearAttachments(1, &c, 1, &cr);
 +    }
-+    p.depth_init = false;
++    p.depth_init = p.depth_init_stencil_only = false;
 +  }
 +  // (Session 82, CPU: only the state that differs from what this render pass of ours has bound - the truth path's
 +  // dedupe, for the owned pass. gpu_native_owned_frame_dedupe off: every command, as before.)
