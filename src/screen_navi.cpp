@@ -58,6 +58,7 @@ bool MatchMode(uint32_t mode) { return mode >= 0x60 && mode < 0x80; }
 struct Match {
   bool exists = false;
   uint32_t decided = 0, winner = 0, round = 0;
+  bool Decided() const { return decided != 0 || winner != ~0u; }
   bool operator==(const Match&) const = default;
 };
 std::atomic<bool> g_fighting{false};
@@ -80,14 +81,25 @@ Match ReadMatch(const uint8_t* base) {
   return m;
 }
 
-// True while the players fight (or the fight is paused). Once it is decided it is over until the next one is set up: the round
-// bit stays on in the replays and in the menu after them (a draw has no winner there, so the end is remembered).
+// True while the players can fight (or the fight is paused). A knockout decides the fight at once, but the player can go on hitting
+// until the referee stops it: the round bit stays on for those 7-8 s (2026-12-22 phone log) and first clears at the cut to the
+// scenes. From there it is over until the next fight is set up: the bit comes back in the replays and in the results menu (a draw
+// has no winner there, so the end is remembered).
 bool Fighting(uint32_t mode, const Match& m) {
   static int clear = 3;
-  static bool over = false;
-  if (!MatchMode(mode) || !m.exists) over = false;
-  else if (m.decided != 0 || m.winner != ~0u) over = true;
-  else if (!m.round) over = false;
+  static bool over = false, after = false;  // over: no more hitting; after: decided, still hitting
+  if (!MatchMode(mode) || !m.exists) {
+    over = false;
+    after = false;
+  } else if (m.Decided()) {
+    after = true;
+    if (!m.round || m.decided == 0) over = true;  // the cut to the scenes, or already the results menu
+  } else if (!m.round) {
+    over = false;
+    after = false;
+  } else if (after) {
+    over = true;
+  }
   if (!MatchMode(mode) || !m.exists || over) clear = 3;
   else if (m.round || mode > 0x6C) clear = 0;  // (the creator's arena)
   else if (clear < 3) ++clear;                 // the bit has to be clear for three polls
@@ -137,7 +149,7 @@ void PollNavi() {
   const uint32_t mode = Load32(base, kMode), paused = Load32(base, kPaused);
   const Match match = ReadMatch(base);
   const bool fighting = Fighting(mode, match);
-  g_fighting.store(fighting, std::memory_order_relaxed);
+  g_fighting.store(fighting && !match.Decided(), std::memory_order_relaxed);
   SyncFrameRate(ks->memory()->TranslateVirtual<uint8_t*>(0));
   SyncShadows(base);
   static std::string dumped;
