@@ -66,18 +66,25 @@ public class LauncherActivity extends Activity {
     static final String EXTRA_ARGS = "com.recomp.ufc3.ARGS", EXTRA_GAME_URI = "com.recomp.ufc3.GAME_URI",
             EXTRA_TOUCH = "com.recomp.ufc3.TOUCH", EXTRA_NO_AUTOSTART = "no_autostart", EXTRA_MOD = "com.recomp.ufc3.MOD";
     private static final int REQ_GAME = 1, REQ_DLC = 2, REQ_EXPORT = 3, REQ_IMPORT = 4, REQ_DRIVER = 5, REQ_MOD = 6;
-    private static final int RED = 0xFFD7141A, GOLD = 0xFFD9A62E, BG = 0xFF0E0E10, CARD = 0xFF1A1A1E, TEXT = 0xFFF2F2F2, DIM = 0xFF9A9AA2;
-    private static final String[] PAGES = {"ARQUIVOS DO JOGO", "GRÁFICOS", "CONTROLES NA TELA", "DLC", "SAVES", "MODS", "ATUALIZAÇÃO"};
-    private static final int PAGE_MODS = 5, PAGE_UPDATE = 6;
+    private static final int RED = 0xFFD7141A, GOLD = 0xFFD9A62E, BG = 0xFF0B0B0D, FIELD = 0x26FFFFFF, EDGE = 0x2EFFFFFF,
+            TEXT = 0xFFF7F7FA, DIM = 0xFFCDCDD6;
+    private static final String[] PAGES = {"Jogo", "Gráficos", "Controles", "DLC", "Saves", "Mods", "Atualização", "Início"};
+    private static final int[] ICONS = {Icon.DISC, Icon.SCREEN, Icon.PAD, Icon.BOX, Icon.SAVE, Icon.MOD, Icon.UPDATE, Icon.HOME};
+    private static final int PAGE_GAME = 0, PAGE_MODS = 5, PAGE_UPDATE = 6, PAGE_HOME = 7;
+    private static final int[] MENU = {PAGE_HOME, PAGE_GAME, 1, 2, 3, 4, PAGE_MODS, PAGE_UPDATE};  // the side menu's order
 
     private SharedPreferences prefs;
     // The look follows what JOGAR starts: the original game's cover and red, or Undisputed Reborn's cover and gold.
     private boolean rebornLook;
+    private Bitmap cover;
     private int accent = RED;
-    private LinearLayout page, tabs;
-    private TextView status;
+    private int current = PAGE_HOME;
+    private LinearLayout page, menu;
+    private FrameLayout content;
+    private Button sidePlay;  // JOGAR under the menu, on every page but the home one (it has its own)
+    private TextView status, specs, credit;  // the home page's lines
     private Updater.Release updateFound;  // a newer version waiting for the launcher to be in front, to be offered
-    private Button updateButton;  // under the status line, while a newer version is out
+    private Button updateButton;  // on the home page, while a newer version is out
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean busy;
@@ -163,99 +170,114 @@ public class LauncherActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- UI frame
+    // Glass: the cover, blurred and darkened, is the background of every page; the menu and the cards are translucent sheets over it.
+    // The menu at the left, the page at the right. The home page: the title, the quick switches, JOGAR and the cover.
     private void buildUi() {
         rebornLook = rebornOn();
         accent = rebornLook ? GOLD : RED;
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
-
-        // Header: the cover as a small square in the corner (like the WWE 2K15 launcher), the title beside it.
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(16), dp(14), dp(16), dp(6));
-        ImageView cover = new ImageView(this);
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        GradientDrawable round = new GradientDrawable();
-        round.setCornerRadius(dp(12));
-        round.setColor(0xFF1A1A1E);
-        cover.setBackground(round);
-        cover.setClipToOutline(true);
+        cover = null;
         try (InputStream in = getAssets().open(rebornLook ? "cover_reborn.jpg" : "cover.jpg")) {
-            Bitmap bmp = BitmapFactory.decodeStream(in);
-            cover.setImageBitmap(bmp);
+            cover = BitmapFactory.decodeStream(in);
         } catch (Exception e) {
             Log.w(TAG, "sem capa: " + e);
         }
-        head.addView(cover, new LinearLayout.LayoutParams(dp(72), dp(72)));
-        LinearLayout titleBox = new LinearLayout(this);
-        titleBox.setOrientation(LinearLayout.VERTICAL);
-        titleBox.setPadding(dp(14), 0, 0, 0);
-        TextView title = text(rebornLook ? "Undisputed Reborn" : "UFC Undisputed 3", 22, TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        titleBox.addView(title);
-        titleBox.addView(text("Recompilação para Android", 13, DIM));
-        head.addView(titleBox, new LinearLayout.LayoutParams(0, -2, 1f));
-        // Landscape only: JOGAR on the right of the title row.
-        Button play = button("JOGAR", true);
-        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        play.setOnClickListener(v -> play());
-        head.addView(play, new LinearLayout.LayoutParams(dp(240), dp(60)));
-        root.addView(head);
-
-        // JOGAR + status.
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.VERTICAL);
-        bar.setPadding(dp(16), dp(4), dp(16), dp(6));
-        status = text("", 13, DIM);
-        bar.addView(status);
-        updateButton = button("", true);
-        updateButton.setOnClickListener(v -> askUpdate());
-        LinearLayout.LayoutParams ul = new LinearLayout.LayoutParams(-2, -2);
-        ul.topMargin = dp(4);
-        bar.addView(updateButton, ul);
-        showUpdateButton();
-        root.addView(bar);
-
-        // Page tabs.
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        tabs = new LinearLayout(this);
-        tabs.setPadding(dp(10), 0, dp(10), 0);
-        hs.addView(tabs);
-        root.addView(hs);
-        for (int i = 0; i < PAGES.length; i++) {
-            final int idx = i;
-            TextView t = text(PAGES[i], 13, DIM);
-            t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setPadding(dp(12), dp(10), dp(12), dp(10));
-            t.setOnClickListener(v -> showPage(idx));
-            tabs.addView(t);
+        FrameLayout back = new FrameLayout(this);
+        back.setBackgroundColor(BG);
+        if (cover != null) {
+            ImageView mist = new ImageView(this);
+            mist.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            mist.setImageBitmap(blurred(cover));
+            back.addView(mist, new FrameLayout.LayoutParams(-1, -1));
+            View shade = new View(this);
+            shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0x8C08080A, 0xB808080A}));
+            back.addView(shade, new FrameLayout.LayoutParams(-1, -1));
         }
+        LinearLayout root = new LinearLayout(this);
+        back.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
-        ScrollView sv = new ScrollView(this);
-        page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(16), dp(4), dp(16), dp(24));
-        sv.addView(page);
-        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {dark(20), glass(20)}));
+        side.setPadding(dp(6), dp(6), dp(6), dp(6));
+        ScrollView ms = new ScrollView(this);
+        ms.setVerticalScrollBarEnabled(false);
+        menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        ms.addView(menu);
+        side.addView(ms, new LinearLayout.LayoutParams(-1, 0, 1f));
+        for (int idx : MENU) {
+            TextView t = text(PAGES[idx], 14, DIM);
+            t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setSingleLine(true);
+            t.setPadding(dp(12), 0, dp(10), 0);
+            t.setCompoundDrawablePadding(dp(12));
+            t.setFocusable(true);
+            t.setOnClickListener(v -> showPage(idx));
+            menu.addView(t, new LinearLayout.LayoutParams(-1, dp(38)));
+        }
+        sidePlay = playButton(16);
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, dp(44));
+        pl.topMargin = dp(6);
+        side.addView(sidePlay, pl);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(dp(172), -1);
+        sl.setMargins(dp(10), dp(8), 0, dp(8));
+        root.addView(side, sl);
 
-        setContentView(root);
-        showPage(prefs.getInt("page", 0));
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(0, -1, 1f));
+        setContentView(back);
+        showPage(current);
+    }
+
+    private Button playButton(int sp) {
+        Button b = button("JOGAR", true);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        b.setLetterSpacing(0.06f);
+        b.setOnClickListener(v -> play());
+        return b;
+    }
+
+    private void paintMenu() {
+        String v = prefs.getString("update_version", "");
+        boolean news = !v.isEmpty() && prefs.getBoolean("update_check", true) && Updater.newer(v, Updater.installed(this));
+        for (int i = 0; i < MENU.length; i++) {
+            TextView t = (TextView) menu.getChildAt(i);
+            boolean on = MENU[i] == current;
+            t.setTextColor(on ? TEXT : DIM);
+            t.setSelected(on);
+            t.setBackground(pressable(on ? (accent & 0xFFFFFF) | 0x66000000 : 0, 14));
+            Icon icon = new Icon(ICONS[MENU[i]], on ? TEXT : DIM, dp(20));
+            GradientDrawable dot = null;
+            if (news && MENU[i] == PAGE_UPDATE) {
+                dot = round(accent, 0);
+                dot.setSize(dp(8), dp(8));
+            }
+            t.setCompoundDrawablesWithIntrinsicBounds(icon, null, dot, null);
+        }
     }
 
     private void showPage(int idx) {
-        prefs.edit().putInt("page", idx).apply();
-        for (int i = 0; i < tabs.getChildCount(); i++) {
-            TextView t = (TextView) tabs.getChildAt(i);
-            t.setTextColor(i == idx ? TEXT : DIM);
-            t.setBackground(i == idx ? underline() : null);
-        }
-        page.removeAllViews();
+        current = idx;
+        paintMenu();
+        sidePlay.setVisibility(idx == PAGE_HOME ? View.GONE : View.VISIBLE);
+        content.removeAllViews();
         confirmSnapshot = -1;
+        if (idx == PAGE_HOME) {
+            pageHome();
+            return;
+        }
+        ScrollView sv = new ScrollView(this);
+        page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(24), dp(16), dp(24), dp(24));
+        sv.addView(page, new FrameLayout.LayoutParams(getResources().getConfiguration().screenWidthDp > 1040 ? dp(860) : -1, -2));
+        content.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+        TextView title = text(PAGES[idx], 24, TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        page.addView(title);
         switch (idx) {
-            case 0: pageGame(); break;
+            case PAGE_GAME: pageGame(); break;
             case 1: pageGraphics(); break;
             case 2: pageTouch(); break;
             case 3: pageDlc(); break;
@@ -263,7 +285,124 @@ public class LauncherActivity extends Activity {
             case PAGE_UPDATE: pageUpdate(); break;
             default: pageSaves(); break;
         }
-        page.addView(text("\nBaseado no wwe2k14-recomp de Jarrodfeng. UFC Undisputed 3 pertence aos seus donos: use o seu próprio disco.", 11, DIM));
+        page.addView(credits());
+    }
+
+    // ---------------------------------------------------------------- INÍCIO
+    private void pageHome() {
+        LinearLayout home = new LinearLayout(this);
+        home.setGravity(Gravity.CENTER_VERTICAL);
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(28), dp(16), dp(20), dp(16));
+        sv.addView(box);
+        home.addView(sv, new LinearLayout.LayoutParams(0, -1, 1f));
+        android.content.res.Configuration screen = getResources().getConfiguration();
+        int side = Math.min(Math.min(screen.screenHeightDp - 110, screen.screenWidthDp - 182 - 340), 420);  // (the column with the title keeps 308 dp)
+        if (cover != null && side >= 140) {  // the sharp cover, as a framed sheet
+            ImageView art = new ImageView(this);
+            art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            art.setImageBitmap(rounded(cover, 26f * cover.getWidth() / side));
+            GradientDrawable shape = round(BG, 0), frame = round(0, 0x59FFFFFF);
+            shape.setCornerRadius(dp(26));
+            frame.setCornerRadius(dp(26));
+            art.setBackground(shape);
+            art.setForeground(frame);
+            art.setElevation(dp(18));
+            LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(side), dp(side));
+            al.rightMargin = dp(32);
+            home.addView(art, al);
+            home.setClipChildren(false);
+        }
+
+        TextView title = text(rebornLook ? "Undisputed Reborn" : "UFC Undisputed 3", 30, TEXT);
+        title.setSingleLine(true);
+        title.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        box.addView(title);
+        status = text("", 14, 0xFFE2E2E8);
+        status.setPadding(0, dp(2), 0, 0);
+        box.addView(status);
+        specs = text("", 13, DIM);
+        specs.setPadding(0, dp(2), 0, dp(14));
+        box.addView(specs);
+
+        LinearLayout quick = new LinearLayout(this);
+        quick.setOrientation(LinearLayout.VERTICAL);
+        quick.addView(tile("Modo economia", Icon.LEAF, prefs.getBoolean("eco_mode", false), on -> {
+            prefs.edit().putBoolean("eco_mode", on).apply();
+            refreshStatus();
+        }));
+        if (!modPath().isEmpty()) quick.addView(tile("Jogar com o mod", Icon.MOD, prefs.getBoolean("mod_on", false), on -> {
+            prefs.edit().putBoolean("mod_on", on).apply();
+            showPage(PAGE_HOME);
+        }));
+        box.addView(quick);
+
+        LinearLayout go = new LinearLayout(this);
+        go.setPadding(0, dp(4), 0, 0);
+        go.setOrientation(LinearLayout.VERTICAL);
+        Button play;
+        if (gameReady()) {
+            play = playButton(20);
+        } else {
+            play = button(modOn() ? "ESCOLHER A PASTA DO MOD" : "ESCOLHER O JOGO", true);
+            play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            play.setOnClickListener(v -> showPage(modOn() ? PAGE_MODS : PAGE_GAME));
+        }
+        go.addView(play, new LinearLayout.LayoutParams(dp(250), dp(54)));
+        updateButton = button("", false);
+        updateButton.setOnClickListener(v -> askUpdate());
+        LinearLayout.LayoutParams ul = new LinearLayout.LayoutParams(dp(250), dp(44));
+        ul.topMargin = dp(8);
+        go.addView(updateButton, ul);
+        box.addView(go);
+        credit = credits();
+        box.addView(credit);
+
+        content.addView(home, new FrameLayout.LayoutParams(-1, -1));
+        showUpdateButton();
+        refreshStatus();
+        play.requestFocus();
+    }
+
+    private TextView credits() {
+        TextView t = text("Baseado no wwe2k14-recomp de Jarrodfeng. UFC Undisputed 3 pertence aos seus donos: use o seu próprio disco.", 10, 0xFFA2A2AC);
+        t.setPadding(0, dp(12), 0, 0);
+        return t;
+    }
+
+    interface OnSwitch { void set(boolean on); }
+
+    // A quick switch of the home page: the whole tile is the switch.
+    private View tile(String label, int icon, boolean on, OnSwitch set) {
+        Switch sw = tint(new Switch(this));
+        sw.setText(Lang.t(label));
+        sw.setTextColor(TEXT);
+        sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        sw.setGravity(Gravity.CENTER_VERTICAL);
+        sw.setSwitchPadding(dp(14));
+        sw.setCompoundDrawablesWithIntrinsicBounds(new Icon(icon, 0xFFD0D0D6, dp(20)), null, null, null);
+        sw.setCompoundDrawablePadding(dp(10));
+        sw.setPadding(dp(14), 0, dp(12), 0);
+        sw.setBackground(pressable(FIELD, 16));
+        sw.setChecked(on);
+        sw.setOnCheckedChangeListener((b, x) -> set.set(x));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(250), dp(46));
+        p.bottomMargin = dp(8);
+        sw.setLayoutParams(p);
+        return sw;
+    }
+
+    // What JOGAR will run at ("720p  ·  60 fps").
+    private String specsLine() {
+        boolean eco = prefs.getBoolean("eco_mode", false);
+        String res = prefs.getString("resolution", "1");
+        res = res.equals("1") || eco && (res.equals("2") || res.equals("1080")) ? "720p" : res.equals("2") ? "1440p" : res + "p";
+        String s = res + "  ·  " + (eco ? "30" : prefs.getString("game_fps", "60")) + " fps";
+        return eco ? s + Lang.t("  ·  Modo economia ligado") : s;
     }
 
     // ---------------------------------------------------------------- ARQUIVOS DO JOGO
@@ -288,6 +427,7 @@ public class LauncherActivity extends Activity {
         int dlc = dlcPacks().size() - offSet().size();
         if (!(modOn() && modKind().equals(ModFolder.REBORN)) && prefs.getBoolean("dlc", true) && dlc > 0) s = Lang.t(s) + Lang.f("  ·  DLC: %s pacote(s)", dlc);
         status.setText(Lang.t(s));
+        specs.setText(specsLine());
     }
 
     private void pageGame() {
@@ -330,6 +470,9 @@ public class LauncherActivity extends Activity {
 
     // ---------------------------------------------------------------- GRÁFICOS
     private void pageGraphics() {
+        section("ECONOMIA");
+        toggle("Modo economia", "Para o celular esquentar menos e a bateria durar mais. Ligado, o jogo roda a 30 fps, sem sombras, com a tela a 60 Hz, resolução de no máximo 720p, resolução dinâmica e o filtro de texturas padrão. Estas opções abaixo ficam guardadas e voltam a valer ao desligar. Vale a partir do próximo JOGAR.", "eco_mode", false);
+        note("Para aliviar ainda mais, escolha uma resolução menor (540p, por exemplo): o modo economia respeita.");
         section("RESOLUÇÃO");
         choice("Resolução", "Tamanho em que o jogo desenha; a imagem é ampliada até a tela. Abaixo de 720p fica mais leve "
                 + "(540p: GPU de ~21 para ~18 ms na luta), acima fica mais nítido e bem mais pesado. 1080p = 540p desenhado em dobro.",
@@ -608,7 +751,7 @@ public class LauncherActivity extends Activity {
         note("Basta a pasta do mod: copie para o celular e escolha ela aqui. O app descobre o tipo e liga. Nada é copiado nem alterado, e o jogo original continua como está.");
         note(Lang.f(modBuilt() ? "• %s (pasta com o default.xex e a DAT, ~28 GB): não precisa do jogo original.\n" : "• %s: este APK foi montado sem o código dele.\n", ModFolder.VERSION)
                 + Lang.t("• Jogo modificado, com o default.xex original: a pasta inteira.\n"
-                + "• Só os arquivos trocados (uma pasta DAT ou o que vai dentro dela): precisa do seu jogo extraído em ARQUIVOS DO JOGO.\n"
+                + "• Só os arquivos trocados (uma pasta DAT ou o que vai dentro dela): precisa do seu jogo extraído em Jogo.\n"
                 + "Outros mods que mudam o default.xex não funcionam: o código deles precisa ser recompilado no PC."));
         note("Textos que o mod só mudou em inglês (nomes de lutadores, por exemplo) aparecem também no idioma escolhido para o jogo, no texto do mod.");
         note(Lang.f("O %s tem saves próprios e não usa os pacotes de DLC. Só funciona offline. Nada do mod vem com o app: use a sua cópia, dos autores dele.", ModFolder.VERSION));
@@ -637,7 +780,7 @@ public class LauncherActivity extends Activity {
             return;
         }
         if (!gameReady()) {
-            toast("Escolha os arquivos do jogo primeiro (ARQUIVOS DO JOGO)");
+            toast("Escolha os arquivos do jogo primeiro (Jogo)");
             showPage(0);
             return;
         }
@@ -655,7 +798,10 @@ public class LauncherActivity extends Activity {
             if (extracted()) args.add("--ufc3_mod_original=" + gameDir().getAbsolutePath());
             args.add("--ufc3_save_folder=" + userDir().getName());
         }
+        // Battery saver: over the player's options, which stay as they are. Only settings the page offers one by one.
+        final boolean eco = prefs.getBoolean("eco_mode", false);
         String res = prefs.getString("resolution", "1");
+        if (eco && (res.equals("1080") || res.equals("2"))) res = "1";
         int renderHeight = res.equals("1080") ? 540 : res.equals("360") || res.equals("480") || res.equals("540") || res.equals("600") || res.equals("640") ? Integer.parseInt(res) : 0;
         args.add("--resolution_scale=" + (res.equals("2") || res.equals("1080") ? "2" : "1"));
         if (renderHeight > 0) args.add("--ufc3_render_height=" + renderHeight);
@@ -663,11 +809,11 @@ public class LauncherActivity extends Activity {
         String sharp = prefs.getString("sgsr_sharpness", "default");
         if (!sharp.equals("default")) args.add("--present_sgsr_edge_sharpness=" + sharp);
         args.add("--present_letterbox=" + !prefs.getString("aspect", "letterbox").equals("stretch"));
-        args.add("--vsync=" + prefs.getBoolean("vsync", true));
-        args.add("--ufc3_fps=" + prefs.getString("game_fps", "60"));
-        if (prefs.getString("shadows", "off").equals("off")) args.add("--ufc3_shadows=false");
+        args.add("--vsync=" + (eco || prefs.getBoolean("vsync", true)));
+        args.add("--ufc3_fps=" + (eco ? "30" : prefs.getString("game_fps", "60")));
+        if (eco || prefs.getString("shadows", "off").equals("off")) args.add("--ufc3_shadows=false");
         if (prefs.getBoolean("true_native", true)) args.add("--ufc3_true_native=true");
-        if (prefs.getBoolean("dynamic_res", true)) args.add("--ufc3_dynamic_res=true");
+        if (eco || prefs.getBoolean("dynamic_res", true)) args.add("--ufc3_dynamic_res=true");
         if (prefs.getBoolean("native_resolve", false)) args.add("--vulkan_native_resolve=2");
         if (!prefs.getBoolean("perf_hint", true)) args.add("--ufc3_perf_hint=false");
         boolean fps = prefs.getBoolean("fps_overlay", false);
@@ -692,7 +838,7 @@ public class LauncherActivity extends Activity {
             try { trialFile().createNewFile(); } catch (Exception e) { Log.w(TAG, "trial: " + e); }
             args.add("--ufc3_driver_trial=" + trialFile().getAbsolutePath());
         }
-        String af = prefs.getString("texture_filter", "-1");
+        String af = eco ? "-1" : prefs.getString("texture_filter", "-1");
         if (!af.equals("-1")) args.add("--anisotropic_override=" + af);
         String lang = prefs.getString("language", "auto");
         if (lang.equals("auto")) lang = autoLanguage();
@@ -718,7 +864,7 @@ public class LauncherActivity extends Activity {
             Intent i = new Intent(this, GameActivity.class)
                     .putExtra(EXTRA_ARGS, args.toArray(new String[0]))
                     .putExtra(EXTRA_TOUCH, touch).putExtra(EXTRA_FPS, fps).putExtra(EXTRA_MOD, reborn)
-                    .putExtra(EXTRA_REFRESH, Integer.parseInt(prefs.getString("refresh", "60")));
+                    .putExtra(EXTRA_REFRESH, eco ? 60 : Integer.parseInt(prefs.getString("refresh", "60")));
             if (uri != null) i.putExtra(EXTRA_GAME_URI, uri);
             Log.i(TAG, "jogar: " + args);
             startActivity(i);
@@ -979,9 +1125,12 @@ public class LauncherActivity extends Activity {
     }
 
     private void showUpdateButton() {
+        paintMenu();
+        if (updateButton == null) return;
         String v = prefs.getString("update_version", "");
         boolean on = !v.isEmpty() && prefs.getBoolean("update_check", true) && Updater.newer(v, Updater.installed(this));
         updateButton.setVisibility(on ? View.VISIBLE : View.GONE);
+        credit.setVisibility(on ? View.GONE : View.VISIBLE);  // (one screen, no scrolling; it is on the other pages too)
         if (on) updateButton.setText(Lang.f("ATUALIZAR PARA A v%s", v));
     }
 
@@ -1134,18 +1283,105 @@ public class LauncherActivity extends Activity {
         if (strokeColor != 0) g.setStroke(dp(1), strokeColor);
         return g;
     }
-    private GradientDrawable underline() {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] {accent, accent, BG, BG, BG, BG, BG, BG, BG, BG, BG, BG});
+    private GradientDrawable sheet(int color, int edge) {
+        if (color == 0) return round(0, 0);
+        int a = Color.alpha(color);
+        int top = a == 255 ? mix(color, Color.WHITE, 0.16f) : (color & 0xFFFFFF) | Math.min(255, a * 5 / 4) << 24;
+        int low = a == 255 ? mix(color, Color.BLACK, 0.10f) : (color & 0xFFFFFF) | a * 3 / 4 << 24;
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {top, low});
+        if (edge != 0) g.setStroke(dp(1), edge);
         return g;
     }
+    private static int mix(int a, int b, float t) {
+        return Color.rgb(Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t), Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+                Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
+    }
+    private GradientDrawable dark(int radius) {  // under the menu's glass: its small text on a bright cover
+        GradientDrawable g = round(0x47000000, 0);
+        g.setCornerRadius(dp(radius));
+        return g;
+    }
+    private GradientDrawable glass(int radius) {
+        GradientDrawable g = sheet(0x1CFFFFFF, EDGE);
+        g.setCornerRadius(dp(radius));
+        return g;
+    }
+    private static int tone(int v, int grey) { return Math.max(0, Math.min(255, Math.round(grey * 0.62f + (v - grey) * 1.9f))); }
+    private static Bitmap rounded(Bitmap from, float radius) {
+        Bitmap out = Bitmap.createBitmap(from.getWidth(), from.getHeight(), Bitmap.Config.ARGB_8888);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new android.graphics.BitmapShader(from, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP));
+        new android.graphics.Canvas(out).drawRoundRect(0, 0, from.getWidth(), from.getHeight(), radius, radius, p);
+        return out;
+    }
+    // A small copy with three box blurs (close to a gaussian); the view's scaling smooths it further.
+    private static Bitmap blurred(Bitmap from) {
+        final int n = 96, reach = 7;
+        Bitmap small = Bitmap.createScaledBitmap(from, n, n, true);
+        int[] a = new int[n * n], b = new int[n * n];
+        small.getPixels(a, 0, n, 0, 0, n, n);
+        for (int pass = 0; pass < 6; pass++) {  // across, then down (each pass turns the picture)
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++) {
+                    int red = 0, green = 0, blue = 0;
+                    for (int k = -reach; k <= reach; k++) {
+                        int p = a[y * n + Math.max(0, Math.min(n - 1, x + k))];
+                        red += p >> 16 & 255;
+                        green += p >> 8 & 255;
+                        blue += p & 255;
+                    }
+                    final int w = 2 * reach + 1;
+                    b[x * n + y] = 0xFF000000 | red / w << 16 | green / w << 8 | blue / w;
+                }
+            int[] t = a;
+            a = b;
+            b = t;
+        }
+        for (int i = 0; i < a.length; i++) {  // stronger colours, highlights held back
+            int red = a[i] >> 16 & 255, green = a[i] >> 8 & 255, blue = a[i] & 255, grey = (red * 3 + green * 6 + blue) / 10;
+            a[i] = Color.rgb(tone(red, grey), tone(green, grey), tone(blue, grey));
+        }
+        return Bitmap.createBitmap(a, n, n, Bitmap.Config.ARGB_8888);
+    }
+    // A rounded fill that answers to touch and shows a ring when a controller or keyboard is on it.
+    private android.graphics.drawable.Drawable pressable(int color, int radius) {
+        // (a solid colour gets a light at the top and a light edge: tinted glass)
+        GradientDrawable rest = sheet(color, EDGE), focus = sheet(color, 0), mask = round(Color.WHITE, 0);
+        focus.setStroke(dp(2), Color.WHITE);
+        for (GradientDrawable g : new GradientDrawable[] {rest, focus, mask}) g.setCornerRadius(dp(radius));
+        android.graphics.drawable.StateListDrawable st = new android.graphics.drawable.StateListDrawable();
+        st.addState(new int[] {android.R.attr.state_focused}, focus);
+        st.addState(new int[0], rest);
+        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), st, mask);
+    }
     private void paint(Button b, boolean on) {
-        b.setBackground(round(on ? accent : 0xFF2A2A30, 0));
+        b.setBackground(pressable(on ? accent : FIELD, 12));
         b.setTextColor(on && rebornLook ? 0xFF17120A : Color.WHITE);  // white does not read on the gold
     }
+    // One of a choice's options, inside their common strip.
+    private void paintOption(Button b, boolean on) {
+        b.setBackground(pressable(on ? accent : 0, 8));
+        b.setTextColor(on ? (rebornLook ? 0xFF17120A : Color.WHITE) : 0xFFC4C4CC);
+    }
     private Switch tint(Switch sw) {
-        int[][] st = {{android.R.attr.state_checked}, {}};
-        sw.setThumbTintList(new android.content.res.ColorStateList(st, new int[] {Color.WHITE, 0xFFB8B8C0}));
-        sw.setTrackTintList(new android.content.res.ColorStateList(st, new int[] {accent, 0xFF4A4A52}));
+        GradientDrawable knob = new GradientDrawable();
+        knob.setShape(GradientDrawable.OVAL);
+        knob.setColor(Color.WHITE);
+        knob.setSize(dp(18), dp(18));
+        GradientDrawable on = round(accent, 0), off = round(0x59FFFFFF, 0);
+        for (GradientDrawable g : new GradientDrawable[] {on, off}) {
+            g.setCornerRadius(dp(13));
+            g.setSize(dp(46), dp(26));
+        }
+        android.graphics.drawable.StateListDrawable track = new android.graphics.drawable.StateListDrawable();
+        track.addState(new int[] {android.R.attr.state_checked}, on);
+        track.addState(new int[0], off);
+        sw.setThumbTintList(null);
+        sw.setTrackTintList(null);
+        sw.setThumbDrawable(new android.graphics.drawable.InsetDrawable(knob, dp(4)));
+        sw.setTrackDrawable(track);
+        sw.setSwitchMinWidth(dp(46));
+        sw.setShowText(false);
         return sw;
     }
     private Button button(String s, boolean primary) {
@@ -1153,28 +1389,31 @@ public class LauncherActivity extends Activity {
         b.setText(Lang.t(s));
         b.setAllCaps(false);
         b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setStateListAnimator(null);  // flat
         paint(b, primary);
-        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setPadding(dp(16), dp(8), dp(16), dp(8));
         return b;
     }
     private void section(String s) {
-        TextView t = text(s, 12, accent);
+        TextView t = text(s, 12, rebornLook ? GOLD : 0xFFFF5257);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(18), 0, dp(4));
+        t.setLetterSpacing(0.08f);
+        t.setPadding(dp(2), dp(20), 0, dp(4));
         page.addView(t);
     }
     private void note(String s) {
         TextView t = text(s, 12, DIM);
-        t.setPadding(0, dp(4), 0, dp(4));
+        t.setPadding(dp(2), dp(6), dp(2), dp(4));
+        t.setLineSpacing(0, 1.1f);
         page.addView(t);
     }
     private LinearLayout cardBox() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(round(CARD, 0xFF2A2A30));
-        c.setPadding(dp(14), dp(10), dp(14), dp(10));
+        c.setBackground(glass(18));
+        c.setPadding(dp(16), dp(12), dp(16), dp(12));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = dp(6);
+        p.topMargin = dp(8);
         c.setLayoutParams(p);
         return c;
     }
@@ -1194,15 +1433,22 @@ public class LauncherActivity extends Activity {
         sw.setChecked(prefs.getBoolean(key, def));
         sw.setOnCheckedChangeListener((b, on) -> { prefs.edit().putBoolean(key, on).apply(); refreshStatus(); });
         c.addView(sw);
-        if (help != null) c.addView(text(help, 12, DIM));
+        if (help != null) c.addView(help(help));
         page.addView(c);
+    }
+    private TextView help(String s) {
+        TextView t = text(s, 12, DIM);
+        t.setPadding(0, dp(4), 0, 0);
+        t.setLineSpacing(0, 1.1f);
+        return t;
     }
     private void choice(String label, String help, String key, String[] names, String[] values, String def) {
         LinearLayout c = cardBox();
         c.addView(text(label, 15, TEXT));
-        if (help != null) c.addView(text(help, 12, DIM));
+        if (help != null) c.addView(help(help));
         LinearLayout row = new LinearLayout(this);
-        row.setPadding(0, dp(6), 0, 0);
+        row.setBackground(round(0x40000000, 0));
+        row.setPadding(dp(3), dp(3), dp(3), dp(3));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         hs.addView(row);
@@ -1211,9 +1457,10 @@ public class LauncherActivity extends Activity {
         for (int i = 0; i < names.length; i++) {
             final String v = values[i];
             Button b = button(names[i], false);
-            paint(b, v.equals(cur));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(40));
-            p.rightMargin = dp(6);
+            paintOption(b, v.equals(cur));
+            b.setMinWidth(dp(56));
+            b.setMinimumWidth(dp(56));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(38));
             b.setOnClickListener(x -> {
                 prefs.edit().putString(key, v).apply();
                 if (key.equals(Lang.PREF)) {  // the whole screen again, in the language chosen
@@ -1222,12 +1469,14 @@ public class LauncherActivity extends Activity {
                     refreshStatus();
                     return;
                 }
-                for (int j = 0; j < bs.size(); j++) paint(bs.get(j), values[j].equals(v));
+                for (int j = 0; j < bs.size(); j++) paintOption(bs.get(j), values[j].equals(v));
             });
             bs.add(b);
             row.addView(b, p);
         }
-        c.addView(hs);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-2, -2);
+        hp.topMargin = dp(8);
+        c.addView(hs, hp);
         page.addView(c);
     }
     private void slider(String name, String key, int min, int max, int def) {

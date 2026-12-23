@@ -83,7 +83,7 @@ final class ModFolder {
         }
         if (game == null)
             throw new IOException((files ? Lang.t("Essa pasta só tem os arquivos trocados pelo mod.") : Lang.f("Não achei um default.xex com a pasta DAT em %s.", chosen))
-                    + Lang.t(" Para usar um mod só de arquivos, extraia antes o seu jogo em ARQUIVOS DO JOGO."));
+                    + Lang.t(" Para usar um mod só de arquivos, extraia antes o seu jogo em Jogo."));
         throw new IOException(Lang.f("Não reconheci um mod em %s: não tem o default.xex com a pasta DAT, nem arquivos com o nome dos arquivos do jogo", chosen));
     }
 

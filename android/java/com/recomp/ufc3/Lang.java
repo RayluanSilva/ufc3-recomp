@@ -46,11 +46,8 @@ final class Lang {
         // Frame
         p("Recompilação para Android", "Recompiled for Android");
         p("JOGAR", "PLAY");
-        p("ARQUIVOS DO JOGO", "GAME FILES");
-        p("GRÁFICOS", "GRAPHICS");
-        p("CONTROLES NA TELA", "TOUCH CONTROLS");
-        p("\nBaseado no wwe2k14-recomp de Jarrodfeng. UFC Undisputed 3 pertence aos seus donos: use o seu próprio disco.",
-                "\nBased on wwe2k14-recomp by Jarrodfeng. UFC Undisputed 3 belongs to its owners: use your own disc.");
+        p("Baseado no wwe2k14-recomp de Jarrodfeng. UFC Undisputed 3 pertence aos seus donos: use o seu próprio disco.",
+                "Based on wwe2k14-recomp by Jarrodfeng. UFC Undisputed 3 belongs to its owners: use your own disc.");
         p("O jogo não chegou a rodar com o driver %s: voltei para o driver do celular.", "The game did not get to run with the driver %s: back to the phone's driver.");
         p("Mod ligado: %s", "Mod on: %s");
         p("Mod ligado, mas a pasta dele não está acessível (MODS)", "Mod on, but its folder cannot be reached (MODS)");
@@ -102,7 +99,7 @@ final class Lang {
         p("Falhou: %s", "Failed: %s");
         p("Espere a cópia anterior terminar", "Wait for the previous copy to finish");
         p("Espere a cópia terminar", "Wait for the copy to finish");
-        p("Escolha os arquivos do jogo primeiro (ARQUIVOS DO JOGO)", "Choose the game files first (GAME FILES)");
+        p("Escolha os arquivos do jogo primeiro (Jogo)", "Choose the game files first (Game)");
         p("imagem danificada (pastas demais)", "damaged image (too many folders)");
         p("imagem danificada (tabela fora do arquivo)", "damaged image (table outside the file)");
         p("imagem danificada (nome fora da tabela)", "damaged image (name outside the table)");
@@ -356,10 +353,10 @@ final class Lang {
         p("• %s (pasta com o default.xex e a DAT, ~28 GB): não precisa do jogo original.\n", "• %s (folder with default.xex and DAT, ~28 GB): does not need the original game.\n");
         p("• %s: este APK foi montado sem o código dele.\n", "• %s: this APK was built without its code.\n");
         p("• Jogo modificado, com o default.xex original: a pasta inteira.\n"
-                + "• Só os arquivos trocados (uma pasta DAT ou o que vai dentro dela): precisa do seu jogo extraído em ARQUIVOS DO JOGO.\n"
+                + "• Só os arquivos trocados (uma pasta DAT ou o que vai dentro dela): precisa do seu jogo extraído em Jogo.\n"
                 + "Outros mods que mudam o default.xex não funcionam: o código deles precisa ser recompilado no PC.",
                 "• A modified game with the original default.xex: the whole folder.\n"
-                + "• Only the changed files (a DAT folder or what goes inside it): needs your game extracted in GAME FILES.\n"
+                + "• Only the changed files (a DAT folder or what goes inside it): needs your game extracted in Game.\n"
                 + "Other mods that change default.xex do not work: their code has to be recompiled on a PC.");
         p("Textos que o mod só mudou em inglês (nomes de lutadores, por exemplo) aparecem também no idioma escolhido para o jogo, no texto do mod.",
                 "Texts the mod changed only in English (fighter names, for example) also show in the language chosen for the game, as the mod wrote them.");
@@ -385,7 +382,7 @@ final class Lang {
         p("O app não consegue ler %s", "The app cannot read %s");
         p("Essa pasta só tem os arquivos trocados pelo mod.", "This folder only has the files the mod changes.");
         p("Não achei um default.xex com a pasta DAT em %s.", "No default.xex with a DAT folder in %s.");
-        p(" Para usar um mod só de arquivos, extraia antes o seu jogo em ARQUIVOS DO JOGO.", " To use a files-only mod, first extract your game in GAME FILES.");
+        p(" Para usar um mod só de arquivos, extraia antes o seu jogo em Jogo.", " To use a files-only mod, first extract your game in Game.");
         p("Não reconheci um mod em %s: não tem o default.xex com a pasta DAT, nem arquivos com o nome dos arquivos do jogo",
                 "No mod found in %s: it has no default.xex with a DAT folder, and no files named like the game's");
         p("O default.xex dessa pasta tem um código que este app não conhece (não é o do jogo original nem o do %s). "
@@ -395,6 +392,18 @@ final class Lang {
         p("A cópia está incompleta: falta %s", "The copy is incomplete: %s is missing");
         // Update
         p("ATUALIZAÇÃO", "UPDATE");
+        p("Início", "Home");
+        p("Jogo", "Game");
+        p("Gráficos", "Graphics");
+        p("Controles", "Controls");
+        p("Mods", "Mods");
+        p("Atualização", "Update");
+        p("ESCOLHER O JOGO", "CHOOSE THE GAME");
+        p("ECONOMIA", "BATTERY SAVER");
+        p("Modo economia", "Battery saver");
+        p("Para o celular esquentar menos e a bateria durar mais. Ligado, o jogo roda a 30 fps, sem sombras, com a tela a 60 Hz, resolução de no máximo 720p, resolução dinâmica e o filtro de texturas padrão. Estas opções abaixo ficam guardadas e voltam a valer ao desligar. Vale a partir do próximo JOGAR.", "For a cooler phone and a longer battery. When on, the game runs at 30 fps, without shadows, with the screen at 60 Hz, at most 720p, dynamic resolution and the default texture filter. Those options below are kept and apply again when you turn it off. It takes effect the next time you press PLAY.");
+        p("Para aliviar ainda mais, escolha uma resolução menor (540p, por exemplo): o modo economia respeita.", "To lighten it further, pick a lower resolution (540p, for example): battery saver keeps it.");
+        p("  ·  Modo economia ligado", "  ·  Battery saver on");
         p("VERSÃO", "VERSION");
         p("Instalada: %s", "Installed: %s");
         p("PROCURAR ATUALIZAÇÃO", "CHECK FOR AN UPDATE");
