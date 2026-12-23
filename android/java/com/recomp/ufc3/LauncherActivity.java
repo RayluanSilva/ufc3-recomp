@@ -829,6 +829,9 @@ public class LauncherActivity extends Activity {
             logs.mkdirs();
             args.add("--perf_log_csv=" + new File(logs, "perf.csv").getAbsolutePath());
         }
+        // Warnings and errors only: the [info] measurements were ~10 KB/s of writing in a fight. extra_args can ask for them (the last one counts).
+        args.add("--log_level=warn");
+        args.add("--ufc3_nf_log_s=0");
         // Hidden (adb / run-as only): extra flags for diagnosis, space-separated.
         for (String x : prefs.getString("extra_args", "").trim().split(" +")) if (x.startsWith("--")) args.add(x);
         String drv = prefs.getString("driver", "");
