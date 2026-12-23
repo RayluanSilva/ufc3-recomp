@@ -58,7 +58,7 @@ import java.util.concurrent.Executors;
 // Same pages and choices as the WWE 2K15 port's launcher (recovered from its APK, 2026-12-07), minus what is WWE-only;
 // what the UFC 3 port does not have yet is listed on GRÁFICOS under "AINDA NÃO DISPONÍVEL NO UFC 3".
 // Files (Android/data/com.recomp.ufc3/files): game/ (or a chosen .iso), dlc/, user/ (saves), snapshots/,
-// touch_layout.txt, logs/.
+// touch_layout.txt, touch_layout_reborn.txt, logs/.
 public class LauncherActivity extends Activity {
     static final String TAG = "ufc3";
     static final String PREFS = "opcoes";
@@ -547,6 +547,8 @@ public class LauncherActivity extends Activity {
                 + "saem da tela (voltam com OCULTAR em Mover os controles). Desligado = os botões de antes.",
                 "touch_fight_gestures", true);
         section("POSIÇÕES");
+        boolean own = rebornOn();
+        if (own) note("Você está arrumando os botões do Undisputed Reborn. Os do jogo original não mudam. Enquanto você não salvar botões para o Reborn, ele usa os do original.");
         Button move = button("MOVER OS CONTROLES", false);
         move.setOnClickListener(v -> {
             Intent i = new Intent(this, TouchEditActivity.class);
@@ -556,10 +558,17 @@ public class LauncherActivity extends Activity {
         page.addView(move, lp());
         Button reset = button("PÔR OS CONTROLES DE VOLTA", false);
         reset.setOnClickListener(v -> {
-            new File(files(), "touch_layout.txt").delete();
-            toast("Controles de volta aos lugares padrão");
+            toast(TouchOverlay.resetLayout(this, own) ? "Controles de volta aos lugares padrão" : "Não deu para mudar os controles");
         });
         page.addView(reset, lp());
+        if (own) {
+            Button same = button("USAR OS BOTÕES DO JOGO ORIGINAL", false);
+            same.setOnClickListener(v -> {
+                File f = TouchOverlay.layoutFile(this, true);
+                toast(!f.isFile() || f.delete() ? "O Reborn agora usa os botões do jogo original" : "Não deu para mudar os controles");
+            });
+            page.addView(same, lp());
+        }
         note("Arraste um controle para onde o polegar quer (A B X Y andam juntos); toque num controle e deslize a barra acima dele para mudar o tamanho. No jogo: Voltar → Mover controles faz o mesmo.");
     }
 

@@ -91,6 +91,8 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     // S114 PADVIS: the corner icon (src/touch_padvis.h decides what shows); null in the standalone editor. GameActivity adds it above this view.
     private final PadToggle toggle;
 
+    private final boolean reborn;  // whose places are read and saved
+
     public TouchOverlay(Context context, int mode, int size, int opacity, boolean vibrate) {
         this(context, mode, size, opacity, vibrate, false);
     }
@@ -109,9 +111,10 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         // 2026-12-19: the launcher's "Gestos na luta" (strike drag down / up = TÉCNICO / ALTURA, one DEFESA button). Before the layout is
         // read: the fight's layout key depends on it.
         TouchPad.setFightGestures(context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getBoolean("touch_fight_gestures", true));
-        pad.setGold(ModFolder.rebornOn(context.getSharedPreferences("opcoes", Context.MODE_PRIVATE)));
+        reborn = ModFolder.rebornOn(context.getSharedPreferences("opcoes", Context.MODE_PRIVATE));
+        pad.setGold(reborn);
         pad.setDefaultText(readDefaultLayout(context));
-        pad.setLayoutText(readLayout(context));
+        pad.setLayoutText(readLayout(context, reborn));
         setFocusable(false);
         setVisibility(GONE);  // updateShown shows it when wanted
         if (!standalone) {
@@ -131,16 +134,26 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
 
     // ------------------------------------------------------------------ the saved layout and the edit mode
 
-    /** The saved places (the launcher checks the same file: mobile_main.cpp TouchLayoutPath). */
-    static File layoutFile(Context c) {
+    // Undisputed Reborn has its own places (touch_layout_reborn.txt). Until the player saves them it uses the original game's,
+    // so its default places need a file that says so (DEFAULT_PLACES).
+    private static final String DEFAULT_PLACES = "default\n";
+    /** The saved places of the original game or of Undisputed Reborn. */
+    static File layoutFile(Context c, boolean reborn) {
         File files = c.getExternalFilesDir(null);
-        return new File(files != null ? files : c.getFilesDir(), "touch_layout.txt");
+        return new File(files != null ? files : c.getFilesDir(), reborn ? "touch_layout_reborn.txt" : "touch_layout.txt");
     }
-    private static String readLayout(Context c) {
-        File f = layoutFile(c);
+    /** The launcher's reset: the default places for one of the two games. False = the file could not be changed. */
+    static boolean resetLayout(Context c, boolean reborn) {
+        File f = layoutFile(c, reborn);
+        return reborn ? writeFile(f, DEFAULT_PLACES) : !f.isFile() || f.delete();
+    }
+    private static String readLayout(Context c, boolean reborn) {
+        File f = layoutFile(c, reborn);
+        if (reborn && !f.isFile()) f = layoutFile(c, false);
         if (!f.isFile()) return null;
         try {
-            return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            return text.equals(DEFAULT_PLACES) ? null : text;
         } catch (Exception e) {
             Log.w(TAG, "touch controls: cannot read " + f, e);
             return null;
@@ -160,21 +173,28 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     }
     // The file replaced whole (a .part then a rename); no file when every control is at its default place.
     private void writeLayout() {
-        File f = layoutFile(getContext());
         if (!pad.moved()) {
-            if (f.isFile() && !f.delete()) Log.w(TAG, "touch controls: cannot delete " + f);
+            if (!resetLayout(getContext(), reborn)) Log.w(TAG, "touch controls: cannot reset the layout");
             Log.i(TAG, "touch controls: default places");
             return;
         }
+        if (writeFile(layoutFile(getContext(), reborn), pad.layoutText())) Log.i(TAG, "touch controls: layout saved\n" + pad.layoutText());
+    }
+    private static boolean writeFile(File f, String text) {
         File part = new File(f.getPath() + ".part");
         try (FileOutputStream out = new FileOutputStream(part)) {
-            out.write(pad.layoutText().getBytes(StandardCharsets.UTF_8));
+            out.write(text.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             Log.w(TAG, "touch controls: cannot write " + part, e);
-            return;
+            return false;
         }
-        if (!part.renameTo(f)) Log.w(TAG, "touch controls: cannot rename " + part);
-        else Log.i(TAG, "touch controls: layout saved\n" + pad.layoutText());
+        try {
+            Files.move(part.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "touch controls: cannot rename " + part, e);
+            return false;
+        }
     }
 
     /** True while the controls are on the screen (the game's Back menu offers moving them only then). */
@@ -781,7 +801,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         private android.graphics.Bitmap loadSkin() throws java.io.IOException {
             String skin = context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getString("touch_skin", "octogono");
             if (skin.equals("minha")) {
-                String f = new File(layoutFile(context).getParentFile(), "skin.png").getPath();
+                String f = new File(layoutFile(context, false).getParentFile(), "skin.png").getPath();
                 android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
                 o.inJustDecodeBounds = true;
                 android.graphics.BitmapFactory.decodeFile(f, o);

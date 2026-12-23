@@ -268,6 +268,11 @@ final class Lang {
         p("MOVER OS CONTROLES", "MOVE THE CONTROLS");
         p("PÔR OS CONTROLES DE VOLTA", "RESET THE CONTROLS");
         p("Controles de volta aos lugares padrão", "Controls back in their default places");
+        p("Não deu para mudar os controles", "Could not change the controls");
+        p("Você está arrumando os botões do Undisputed Reborn. Os do jogo original não mudam. Enquanto você não salvar botões para o Reborn, ele usa os do original.",
+                "You are arranging the Undisputed Reborn buttons. The original game's do not change. Until you save buttons for Reborn, it uses the original's.");
+        p("USAR OS BOTÕES DO JOGO ORIGINAL", "USE THE ORIGINAL GAME'S BUTTONS");
+        p("O Reborn agora usa os botões do jogo original", "Reborn now uses the original game's buttons");
         p("Arraste um controle para onde o polegar quer (A B X Y andam juntos); toque num controle e deslize a barra acima dele para mudar o tamanho. No jogo: Voltar → Mover controles faz o mesmo.",
                 "Drag a control to where your thumb wants it (A B X Y move together); tap a control and slide the bar above it to change its size. In the game: Back → Move controls does the same.");
         p("COMPLETO", "FULL");
