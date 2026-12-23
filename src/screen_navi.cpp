@@ -6,9 +6,11 @@
 //               0x58 fighter select, 0x5C the fighter creator (every tab, its dialogs), 0x6C a match
 //   0x833DEE64  1 while a match is paused
 //   0x83574A08  the match object (null outside a match; the game leaves the mode at 0x6C after one), and in it:
-//     +14920  the kind of scene playing: 0 none, 3 the replays and the result
+//     +14920  how the fight was decided: 0 not yet, 3 / 4 ... after it (0x82B85818 writes it with the winner); back to 0 when
+//             the menu after the replays opens
+//     +14928  the winner, -1 until there is one and again when a rematch is set up
 //     +15728  bit 0x800: the round is being fought. The match's update (0x82B4A510) writes it every frame, in the training
-//             arena too; clear in the entrances and the round card, which also play with +14920 at 0
+//             arena too; clear in the entrances and the round card
 // Until 2026-12-22 the match's phase was read from 0x83578D74. That is only the runtime's count of open files (0x82F916A0 +1,
 // 0x82F91958 -1): it fits a first UFC exhibition and is off by one in a rematch, PRIDE and IBJJF, whose fights had no buttons.
 // (The game's own button bar is drawn from sprites per screen, and its SetNavi number changes on few screens.)
@@ -55,7 +57,7 @@ bool MatchMode(uint32_t mode) { return mode >= 0x60 && mode < 0x80; }
 // The match object's state, as the poller last read it.
 struct Match {
   bool exists = false;
-  uint32_t scene = 0, flags = 0;
+  uint32_t decided = 0, winner = 0, round = 0;
   bool operator==(const Match&) const = default;
 };
 std::atomic<bool> g_fighting{false};
@@ -66,23 +68,29 @@ Match ReadMatch(const uint8_t* base) {
   if (!object || (object & 3)) return m;
   // Asked of the heap first: the object is freed at the end of the match.
   auto* memory = REX_KERNEL_STATE()->memory();
-  for (uint32_t a : {object + 14920, object + 15728}) {
+  for (uint32_t a : {object + 14920, object + 14928, object + 15728}) {
     uint32_t prot = 0;
     auto* heap = memory->LookupHeap(a);
     if (!heap || !heap->QueryProtect(a, &prot) || !(prot & rex::memory::kMemoryProtectRead)) return m;
   }
   m.exists = true;
-  m.scene = Load32(base, object + 14920);
-  m.flags = Load32(base, object + 15728) & 0x800;
+  m.decided = Load32(base, object + 14920);
+  m.winner = Load32(base, object + 14928);
+  m.round = Load32(base, object + 15728) & 0x800;
   return m;
 }
 
-// True while the players fight (or the fight is paused). A scene ends it at once; the bit alone has to be clear for three polls.
+// True while the players fight (or the fight is paused). Once it is decided it is over until the next one is set up: the round
+// bit stays on in the replays and in the menu after them (a draw has no winner there, so the end is remembered).
 bool Fighting(uint32_t mode, const Match& m) {
   static int clear = 3;
-  if (!MatchMode(mode) || !m.exists || m.scene != 0) clear = 3;
-  else if (m.flags || mode > 0x6C) clear = 0;  // (the creator's arena has no scenes)
-  else if (clear < 3) ++clear;
+  static bool over = false;
+  if (!MatchMode(mode) || !m.exists) over = false;
+  else if (m.decided != 0 || m.winner != ~0u) over = true;
+  else if (!m.round) over = false;
+  if (!MatchMode(mode) || !m.exists || over) clear = 3;
+  else if (m.round || mode > 0x6C) clear = 0;  // (the creator's arena)
+  else if (clear < 3) ++clear;                 // the bit has to be clear for three polls
   return clear < 3;
 }
 
@@ -159,8 +167,8 @@ void PollNavi() {
   static int last_set = -1;
   const int set = SetFor(mode, paused, match, fighting);
   if (mode != last_mode || paused != last_paused || !(match == last_match) || set != last_set) {
-    REXLOG_WARN("[ufc3][screen] mode {:X} paused {} match {} scene {} round {} -> touch set {}", mode, paused, match.exists ? 1 : 0,
-                match.scene, match.flags ? 1 : 0, set);
+    REXLOG_WARN("[ufc3][screen] mode {:X} paused {} match {} decided {} winner {} round {} -> touch set {}", mode, paused, match.exists ? 1 : 0,
+                match.decided, static_cast<int32_t>(match.winner), match.round ? 1 : 0, set);
     last_mode = mode;
     last_paused = paused;
     last_match = match;
