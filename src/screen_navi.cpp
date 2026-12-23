@@ -123,6 +123,9 @@ int SetFor(uint32_t mode, uint32_t paused, const Match& m, bool fighting) {
 // While a round is fought (perf_defaults.cpp: the shadows).
 bool InFight() { return g_fighting.load(std::memory_order_relaxed); }
 
+// The game's own pause menu is open (tn/background_pause.h).
+bool GamePaused() { return Load32(REX_KERNEL_STATE()->memory()->TranslateVirtual<const uint8_t*>(0), kPaused) == 1; }
+
 // Fighter select by either path: mode 58, or mode 6C after a match (frame_rate.cpp: the game's 60 there too).
 bool OnFighterSelect(const uint8_t* base) {
   const uint32_t mode = Load32(base, kMode);
