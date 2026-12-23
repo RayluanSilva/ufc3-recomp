@@ -1,6 +1,7 @@
 ﻿# Monta o APK (sem Gradle): javac + d8 (SDL + nossas classes), aapt2, libs, zipalign 16 KB, apksigner.
 #   powershell -File tools\android\build_apk.ps1 [-Install]
-param([switch]$Install, [int]$VersionCode = 0)
+# -Release 0.2.10 = a versao publicada (o launcher compara com a do GitHub); sem ela o APK e "0.1.<codigo>", mais velho que toda release.
+param([switch]$Install, [int]$VersionCode = 0, [string]$Release = '')
 $ErrorActionPreference = 'Continue'   # PS 5.1: stderr de ferramenta nativa nao pode virar erro fatal
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $Tc   = Join-Path (Split-Path -Parent $Root) 'toolchain'
@@ -16,6 +17,7 @@ $apk  = "$Root\out\android\ufc3.apk"
 $ks   = "$Root\android\ufc3-debug.jks"
 # MIUI/HyperOS guarda o icone por versionCode: um numero novo a cada build (minutos desde 2026-01-01).
 if ($VersionCode -lt 1) { $VersionCode = [int](((Get-Date) - [datetime]'2026-01-01').TotalMinutes) }
+$VersionName = if ($Release) { $Release } else { "0.1.$VersionCode" }
 $libs = [ordered]@{
     'libc++_shared.so'   = "$Llvm\sysroot\usr\lib\aarch64-linux-android\libc++_shared.so"
     'librexruntime.so'   = "$Tc\rex-android-arm64\lib\librexruntime.so"
@@ -64,7 +66,7 @@ foreach ($d in @(@('mdpi', 48), @('hdpi', 72), @('xhdpi', 96), @('xxhdpi', 144),
 }
 Run 'aapt2 compile' { & "$BT\aapt2.exe" compile --dir "$obj\res" -o "$obj\res.zip" }
 Run 'aapt2 link' { & "$BT\aapt2.exe" link --manifest "$Root\android\AndroidManifest.xml" -I $Jar --min-sdk-version 29 `
-    --target-sdk-version 36 --version-code "$VersionCode" --version-name "0.1.$VersionCode" -A "$obj\assets" -R "$obj\res.zip" `
+    --target-sdk-version 36 --version-code "$VersionCode" --version-name "$VersionName" -A "$obj\assets" -R "$obj\res.zip" `
     --auto-add-overlay --debug-mode -o "$obj\base.apk" }
 Copy-Item "$obj\dex\classes.dex" "$obj\zip\classes.dex"
 foreach ($k in $libs.Keys) { Run "strip $k" { & "$Llvm\bin\llvm-strip.exe" --strip-debug -o "$obj\zip\lib\arm64-v8a\$k" $libs[$k] } }
@@ -83,5 +85,5 @@ if (-not (Test-Path $ks)) {
     "chave de debug criada: $ks"
 }
 Run 'apksigner' { & "$BT\apksigner.bat" sign --ks $ks --ks-pass pass:android --ks-key-alias ufc3 --out $apk "$obj\aligned.apk" }
-"apk: {0:N1} MB  {1}  versionCode {2}  ({3} s)" -f ((Get-Item $apk).Length / 1MB), $apk, $VersionCode, [int]((Get-Date) - $t0).TotalSeconds
+"apk: {0:N1} MB  {1}  versionCode {2}  versao {4}  ({3} s)" -f ((Get-Item $apk).Length / 1MB), $apk, $VersionCode, [int]((Get-Date) - $t0).TotalSeconds, $VersionName
 if ($Install) { & $Adb install -r $apk; exit $LASTEXITCODE }

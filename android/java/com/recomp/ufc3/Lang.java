@@ -393,5 +393,30 @@ final class Lang {
                 "The default.xex in this folder has code this app does not know (neither the original game's nor %s's). "
                 + "A mod that changes the code has to be recompiled on a PC for a new version of the app.");
         p("A cópia está incompleta: falta %s", "The copy is incomplete: %s is missing");
+        // Update
+        p("ATUALIZAÇÃO", "UPDATE");
+        p("VERSÃO", "VERSION");
+        p("Instalada: %s", "Installed: %s");
+        p("PROCURAR ATUALIZAÇÃO", "CHECK FOR AN UPDATE");
+        p("Avisar quando houver versão nova", "Tell me about new versions");
+        p("Uma vez por dia, ao abrir, o launcher pergunta ao GitHub qual é a última versão. Nada do celular é enviado.", "Once a day, when it opens, the launcher asks GitHub for the latest version. Nothing about the phone is sent.");
+        p("O app baixa a versão nova do GitHub, confere o arquivo e abre o instalador do Android. Os saves e as opções continuam. Na primeira vez o Android pede para permitir a instalação por este app.", "The app downloads the new version from GitHub, checks the file and opens Android's installer. Saves and options stay. The first time, Android asks you to allow installs by this app.");
+        p("ATUALIZAR PARA A v%s", "UPDATE TO v%s");
+        p("Procurando atualização...", "Checking for an update...");
+        p("Você já tem a última versão (%s)", "You have the latest version (%s)");
+        p("Atualizar para a v%s?", "Update to v%s?");
+        p("Download de %d MB. Se o jogo estiver aberto, ele fecha na instalação.", "%d MB download. If the game is open, it closes during the install.");
+        p("ATUALIZAR", "UPDATE");
+        p("Baixando...", "Downloading...");
+        p("Atualizando para a v%s", "Updating to v%s");
+        p("%d%%  (%.1f de %.1f MB)", "%d%%  (%.1f of %.1f MB)");
+        p("Abrindo o instalador do Android...", "Opening Android's installer...");
+        p("Atualização cancelada", "Update cancelled");
+        p("O Android não instalou: %s", "Android did not install it: %s");
+        p("a versão publicada não tem o .apk", "the published version has no .apk");
+        p("espaço insuficiente no celular", "not enough space on the phone");
+        p("o arquivo baixado veio com defeito, tente de novo", "the downloaded file is damaged, try again");
+        p("o arquivo baixado não é deste app", "the downloaded file is not this app");
+        p("a versão instalada já é mais nova", "the installed version is already newer");
     }
 }

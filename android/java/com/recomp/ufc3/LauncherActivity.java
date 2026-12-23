@@ -67,12 +67,13 @@ public class LauncherActivity extends Activity {
             EXTRA_TOUCH = "com.recomp.ufc3.TOUCH", EXTRA_NO_AUTOSTART = "no_autostart", EXTRA_MOD = "com.recomp.ufc3.MOD";
     private static final int REQ_GAME = 1, REQ_DLC = 2, REQ_EXPORT = 3, REQ_IMPORT = 4, REQ_DRIVER = 5, REQ_MOD = 6;
     private static final int RED = 0xFFD7141A, BG = 0xFF0E0E10, CARD = 0xFF1A1A1E, TEXT = 0xFFF2F2F2, DIM = 0xFF9A9AA2;
-    private static final String[] PAGES = {"ARQUIVOS DO JOGO", "GRÁFICOS", "CONTROLES NA TELA", "DLC", "SAVES", "MODS"};
-    private static final int PAGE_MODS = 5;
+    private static final String[] PAGES = {"ARQUIVOS DO JOGO", "GRÁFICOS", "CONTROLES NA TELA", "DLC", "SAVES", "MODS", "ATUALIZAÇÃO"};
+    private static final int PAGE_MODS = 5, PAGE_UPDATE = 6;
 
     private SharedPreferences prefs;
     private LinearLayout page, tabs;
     private TextView status;
+    private Button updateButton;  // under the status line, while a newer version is out
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean busy;
@@ -120,6 +121,7 @@ public class LauncherActivity extends Activity {
         buildUi();
         boolean noAuto = getIntent().getBooleanExtra(EXTRA_NO_AUTOSTART, false);
         if (b == null && !noAuto && prefs.getBoolean("auto_start", false) && gameReady()) play();
+        else autoCheckUpdate();
     }
 
     @Override
@@ -201,6 +203,12 @@ public class LauncherActivity extends Activity {
         bar.setPadding(dp(16), dp(4), dp(16), dp(6));
         status = text("", 13, DIM);
         bar.addView(status);
+        updateButton = button("", true);
+        updateButton.setOnClickListener(v -> askUpdate());
+        LinearLayout.LayoutParams ul = new LinearLayout.LayoutParams(-2, -2);
+        ul.topMargin = dp(4);
+        bar.addView(updateButton, ul);
+        showUpdateButton();
         root.addView(bar);
 
         // Page tabs.
@@ -245,6 +253,7 @@ public class LauncherActivity extends Activity {
             case 2: pageTouch(); break;
             case 3: pageDlc(); break;
             case PAGE_MODS: pageMods(); break;
+            case PAGE_UPDATE: pageUpdate(); break;
             default: pageSaves(); break;
         }
         page.addView(text("\nBaseado no wwe2k14-recomp de Jarrodfeng. UFC Undisputed 3 pertence aos seus donos: use o seu próprio disco.", 11, DIM));
@@ -944,6 +953,112 @@ public class LauncherActivity extends Activity {
                 toast(m);
                 showPage(0);
                 refreshStatus();
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- ATUALIZAÇÃO (Updater)
+    private void pageUpdate() {
+        section("VERSÃO");
+        card(Lang.f("Instalada: %s", Updater.installed(this)));
+        Button b = button("PROCURAR ATUALIZAÇÃO", true);
+        b.setOnClickListener(v -> askUpdate());
+        page.addView(b, lp());
+        toggle("Avisar quando houver versão nova", "Uma vez por dia, ao abrir, o launcher pergunta ao GitHub qual é a última versão. Nada do celular é enviado.", "update_check", true);
+        note("O app baixa a versão nova do GitHub, confere o arquivo e abre o instalador do Android. Os saves e as opções continuam. "
+                + "Na primeira vez o Android pede para permitir a instalação por este app.");
+    }
+
+    private void showUpdateButton() {
+        String v = prefs.getString("update_version", "");
+        boolean on = !v.isEmpty() && prefs.getBoolean("update_check", true) && Updater.newer(v, Updater.installed(this));
+        updateButton.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) updateButton.setText(Lang.f("ATUALIZAR PARA A v%s", v));
+    }
+
+    // Quiet: no connection = nothing shown, asked again at the next start. Its own thread: the worker may be copying a game.
+    private void autoCheckUpdate() {
+        if (!prefs.getBoolean("update_check", true)) return;
+        long now = System.currentTimeMillis(), last = prefs.getLong("update_last", 0);
+        if (now >= last && now - last < 24L * 3600 * 1000) return;
+        new Thread(() -> {
+            try {
+                Updater.Release r = Updater.latest();
+                prefs.edit().putString("update_version", r.version).putLong("update_last", now).apply();
+                ui.post(() -> { if (!isDestroyed()) showUpdateButton(); });
+            } catch (Exception e) {
+                Log.i(TAG, "update check: " + e);
+            }
+        }, "update check").start();
+    }
+
+    private void askUpdate() {
+        Updater.Release[] got = {null};
+        runJob("Procurando atualização...", () -> {
+            got[0] = Updater.latest();
+            prefs.edit().putString("update_version", got[0].version).putLong("update_last", System.currentTimeMillis()).apply();
+            return Updater.newer(got[0].version, Updater.installed(this)) ? null : Lang.f("Você já tem a última versão (%s)", Updater.installed(this));
+        }, () -> {
+            if (isDestroyed()) return;
+            showUpdateButton();
+            Updater.Release r = got[0];
+            if (r == null || !Updater.newer(r.version, Updater.installed(this))) return;
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(Lang.f("Atualizar para a v%s?", r.version))
+                    .setMessage(r.news + "\n\n" + String.format(Locale.ROOT, Lang.t("Download de %d MB. Se o jogo estiver aberto, ele fecha na instalação."), Math.round(r.size / 1048576.0)))
+                    .setPositiveButton(Lang.t("ATUALIZAR"), (d, w) -> downloadUpdate(r))
+                    .setNegativeButton(Lang.t("Agora não"), null)
+                    .show();
+        });
+    }
+
+    private void downloadUpdate(Updater.Release r) {
+        if (busy) { toast("Espere a cópia anterior terminar"); return; }
+        busy = true;
+        AtomicBoolean cancel = new AtomicBoolean();
+        TextView msg = text("Baixando...", 14, TEXT);
+        msg.setPadding(dp(20), dp(12), dp(20), dp(4));
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(msg);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+        bl.setMargins(dp(20), dp(4), dp(20), dp(12));
+        box.addView(bar, bl);
+        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(Lang.f("Atualizando para a v%s", r.version)).setView(box).setCancelable(false)
+                .setNegativeButton(Lang.t("CANCELAR"), null).create();
+        dlg.show();
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { cancel.set(true); msg.setText(Lang.t("Cancelando...")); });
+        worker.execute(() -> {
+            String result = null;
+            long[] lastUi = {0};
+            try {
+                File apk = Updater.download(this, r, (done, total) -> {
+                    long now = System.nanoTime();
+                    if (now - lastUi[0] < 250_000_000L && done < total) return;
+                    lastUi[0] = now;
+                    ui.post(() -> {
+                        if (cancel.get()) return;
+                        bar.setProgress((int) (done * 1000 / total));
+                        msg.setText(String.format(Locale.ROOT, Lang.t("%d%%  (%.1f de %.1f MB)"), done * 100 / total, done / 1048576.0, total / 1048576.0));
+                    });
+                }, cancel);
+                if (cancel.get()) throw new Updater.Cancelled();
+                ui.post(() -> msg.setText(Lang.t("Abrindo o instalador do Android...")));
+                Updater.install(this, apk);
+            } catch (Updater.Cancelled e) {
+                result = "Atualização cancelada";
+            } catch (Exception e) {
+                Log.e(TAG, "update failed", e);
+                result = Lang.f("Falhou: %s", e.getMessage());
+            }
+            final String m = result;
+            ui.post(() -> {
+                busy = false;
+                if (!isDestroyed()) dlg.dismiss();
+                if (m != null) toast(m);
             });
         });
     }

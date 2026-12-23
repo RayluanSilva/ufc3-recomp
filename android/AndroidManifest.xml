@@ -12,6 +12,9 @@
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The launcher's own update (Updater.java): GitHub's latest release, then Android's installer. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- MODS page: the mod's folder (28 GB) is read where the player put it. Asked for only when a folder is chosen. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -27,6 +30,16 @@
         android:requestLegacyExternalStorage="true"
         android:enableOnBackInvokedCallback="true"
         android:hardwareAccelerated="true">
+
+        <!-- The network is the launcher's only: the game's process stays without it (Android 11 and newer). -->
+        <processes>
+            <process android:process="com.recomp.ufc3" />
+            <process android:process=":game">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
+        </processes>
+
+        <receiver android:name=".Updater$Result" android:exported="false" />
 
         <activity
             android:name=".LauncherActivity"
