@@ -109,6 +109,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         // 2026-12-19: the launcher's "Gestos na luta" (strike drag down / up = TÉCNICO / ALTURA, one DEFESA button). Before the layout is
         // read: the fight's layout key depends on it.
         TouchPad.setFightGestures(context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getBoolean("touch_fight_gestures", true));
+        pad.setDefaultText(readDefaultLayout(context));
         pad.setLayoutText(readLayout(context));
         setFocusable(false);
         setVisibility(GONE);  // updateShown shows it when wanted
@@ -141,6 +142,18 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
         } catch (Exception e) {
             Log.w(TAG, "touch controls: cannot read " + f, e);
+            return null;
+        }
+    }
+    // The app's default places (null = TouchPad's built-in ones).
+    private static String readDefaultLayout(Context c) {
+        try (java.io.InputStream in = c.getAssets().open("touch_layout_default.txt")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();  // readAllBytes needs API 33
+            byte[] buf = new byte[4096];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            Log.w(TAG, "touch controls: no default layout in the app", e);
             return null;
         }
     }

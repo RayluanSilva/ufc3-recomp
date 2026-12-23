@@ -297,6 +297,9 @@ public final class TouchPad {
     private int set = SET_FULL, editSet = SET_FULL, curKey = -1;
     private float[][] store = new float[kSetCount][];
     private float[][] editStore;
+    // The app's own default moves (assets/touch_layout_default.txt, 2026-12-23): in use while the player has no saved file, and where
+    // PADRÃO goes back to. A set that is null here has the built-in places.
+    private float[][] base = new float[kSetCount][];
 
     public TouchPad() {
         java.util.Arrays.fill(pointerControl, -1);
@@ -334,11 +337,12 @@ public final class TouchPad {
         if (want == curKey) return;
         saveKey();
         curKey = want;
-        float[] v = store[want];
+        load(store[want] != null ? store[want] : plainMoves(want));
+    }
+    private void load(float[] v) {
         for (int i = 0; i < controls.length; i++) {
             Control c = controls[i];
-            if (v == null) { c.offX = 0; c.offY = 0; c.k = defaultK(want); c.off = defaultOff(want, c.id); }
-            else { c.offX = v[4 * i]; c.offY = v[4 * i + 1]; c.k = v[4 * i + 2]; c.off = v[4 * i + 3] != 0; }
+            c.offX = v[4 * i]; c.offY = v[4 * i + 1]; c.k = v[4 * i + 2]; c.off = v[4 * i + 3] != 0;
         }
     }
     private void saveKey() {
@@ -549,11 +553,20 @@ public final class TouchPad {
     private int indexOf(int id) { for (int i = 0; i < controls.length; i++) if (controls[i].id == id) return i; return -1; }
 
     public boolean editing() { return editing; }
-    /** True when any set has a control away from its default place, size or shown state. */
+    /** True when any set has a control away from its default (setDefaultText) place, size or shown state. */
     public boolean moved() {
         saveKey();
-        for (float[] v : store) if (v != null) return true;
+        for (int s = 0; s < kSetCount; s++) {
+            float[] v = store[s] != null ? store[s] : plainMoves(s), d = base[s] != null ? base[s] : plainMoves(s);
+            for (int i = 0; i < v.length; i++) if (Math.abs(v[i] - d[i]) > 1e-4f) return true;
+        }
         return false;
+    }
+    // Set s with every control at its built-in place, size and shown state.
+    private float[] plainMoves(int s) {
+        float[] v = new float[controls.length * 4];
+        for (int i = 0; i < controls.length; i++) { v[4 * i + 2] = defaultK(s); v[4 * i + 3] = defaultOff(s, controls[i].id) ? 1 : 0; }
+        return v;
     }
     /** The edit mode on the screen's set: the pad lets go of everything (nothing reaches the game while editing). */
     public void startEdit() {
@@ -586,8 +599,7 @@ public final class TouchPad {
     /** Every control of the edited set (or the screen's set) back to its default place, size and shown state. */
     public void resetLayout() {
         int key = layoutKey(shownSet());
-        float dk = defaultK(key);
-        for (Control c : controls) { c.offX = 0; c.offY = 0; c.k = dk; c.off = defaultOff(key, c.id); }
+        load(base[key] != null ? base[key] : plainMoves(key));
         if (unit > 0) layout(width, height, sizePercent, opacityPercent);
     }
     private void nextEditSet() {
@@ -741,9 +753,18 @@ public final class TouchPad {
         }
         return sb.toString();
     }
+    /** The default places as layoutText's text (null = the built-in ones). Call it before setLayoutText. */
+    public void setDefaultText(String text) { base = parse(text); }
     /** Places the controls from layoutText's text (unknown names and broken lines are skipped; null = defaults). */
     public void setLayoutText(String text) {
-        store = new float[kSetCount][];
+        store = parse(text);
+        if (text == null) for (int i = 0; i < kSetCount; i++) store[i] = base[i] == null ? null : base[i].clone();
+        curKey = -1;
+        sync();
+        if (unit > 0) layout(width, height, sizePercent, opacityPercent);
+    }
+    private float[][] parse(String text) {
+        float[][] store = new float[kSetCount][];
         if (text != null) {
             int s = SET_FULL;
             for (String line : text.split("\n")) {
@@ -759,10 +780,7 @@ public final class TouchPad {
                 for (int i = 0; i < controls.length; i++) if (controls[i].name().equals(name)) idx = i;
                 if (idx < 0) continue;
                 float[] v = store[s];
-                if (v == null) {
-                    v = store[s] = new float[controls.length * 4];
-                    for (int i = 0; i < controls.length; i++) { v[4 * i + 2] = defaultK(s); v[4 * i + 3] = defaultOff(s, controls[i].id) ? 1 : 0; }
-                }
+                if (v == null) v = store[s] = plainMoves(s);
                 try {
                     if (f.length == 2 && f[0].equals("HIDE")) v[4 * idx + 3] = 1;
                     else if (f.length == 2 && f[0].equals("SHOW")) v[4 * idx + 3] = 0;
@@ -783,9 +801,7 @@ public final class TouchPad {
             int a = indexOf(A);
             if (v0 != null) for (int i = 0; i < controls.length; i++) if (face(controls[i].id)) v0[4 * i + 2] = v0[4 * a + 2];
         }
-        curKey = -1;
-        sync();
-        if (unit > 0) layout(width, height, sizePercent, opacityPercent);
+        return store;
     }
 
     // ------------------------------------------------------------------ touches
