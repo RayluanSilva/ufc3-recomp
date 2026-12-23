@@ -76,6 +76,7 @@ public class LauncherActivity extends Activity {
     private int accent = RED;
     private LinearLayout page, tabs;
     private TextView status;
+    private Updater.Release updateFound;  // a newer version waiting for the launcher to be in front, to be offered
     private Button updateButton;  // under the status line, while a newer version is out
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -131,6 +132,7 @@ public class LauncherActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
+        if (hasFocus) offerFoundUpdate();
     }
 
     // Landscape, full screen (like the game): no status bar over the cover.
@@ -971,7 +973,7 @@ public class LauncherActivity extends Activity {
         Button b = button("PROCURAR ATUALIZAÇÃO", true);
         b.setOnClickListener(v -> askUpdate());
         page.addView(b, lp());
-        toggle("Avisar quando houver versão nova", "Uma vez por dia, ao abrir, o launcher pergunta ao GitHub qual é a última versão. Nada do celular é enviado.", "update_check", true);
+        toggle("Avisar quando houver versão nova", "Ao abrir, o launcher pergunta ao GitHub qual é a última versão e mostra as novidades. Nada do celular é enviado.", "update_check", true);
         note("O app baixa a versão nova do GitHub, confere o arquivo e abre o instalador do Android. Os saves e as opções continuam. "
                 + "Na primeira vez o Android pede para permitir a instalação por este app.");
     }
@@ -987,16 +989,43 @@ public class LauncherActivity extends Activity {
     private void autoCheckUpdate() {
         if (!prefs.getBoolean("update_check", true)) return;
         long now = System.currentTimeMillis(), last = prefs.getLong("update_last", 0);
-        if (now >= last && now - last < 24L * 3600 * 1000) return;
+        if (now >= last && now - last < 10L * 60 * 1000) return;  // (going in and out of the game asks once)
         new Thread(() -> {
             try {
                 Updater.Release r = Updater.latest();
                 prefs.edit().putString("update_version", r.version).putLong("update_last", now).apply();
-                ui.post(() -> { if (!isDestroyed()) showUpdateButton(); });
+                ui.post(() -> {
+                    if (isDestroyed()) return;
+                    showUpdateButton();
+                    updateFound = r;
+                    offerFoundUpdate();
+                });
             } catch (Exception e) {
                 Log.i(TAG, "update check: " + e);
             }
         }, "update check").start();
+    }
+
+    // The window with the news, by itself: only over the launcher (not the game, another window or a copy), and the same version
+    // once a day; the button stays on the screen.
+    private void offerFoundUpdate() {
+        Updater.Release r = updateFound;
+        if (r == null || busy || isFinishing() || !hasWindowFocus()) return;
+        updateFound = null;
+        if (!prefs.getBoolean("update_check", true) || !Updater.newer(r.version, Updater.installed(this))) return;
+        long now = System.currentTimeMillis(), shown = prefs.getLong("update_shown", 0);
+        if (r.version.equals(prefs.getString("update_shown_version", "")) && now >= shown && now - shown < 24L * 3600 * 1000) return;
+        prefs.edit().putString("update_shown_version", r.version).putLong("update_shown", now).apply();
+        offerUpdate(r);
+    }
+
+    private void offerUpdate(Updater.Release r) {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(Lang.f("Atualizar para a v%s?", r.version))
+                .setMessage(r.news + "\n\n" + String.format(Locale.ROOT, Lang.t("Download de %d MB. Se o jogo estiver aberto, ele fecha na instalação."), Math.round(r.size / 1048576.0)))
+                .setPositiveButton(Lang.t("ATUALIZAR"), (d, w) -> downloadUpdate(r))
+                .setNegativeButton(Lang.t("Agora não"), null)
+                .show();
     }
 
     private void askUpdate() {
@@ -1010,12 +1039,8 @@ public class LauncherActivity extends Activity {
             showUpdateButton();
             Updater.Release r = got[0];
             if (r == null || !Updater.newer(r.version, Updater.installed(this))) return;
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle(Lang.f("Atualizar para a v%s?", r.version))
-                    .setMessage(r.news + "\n\n" + String.format(Locale.ROOT, Lang.t("Download de %d MB. Se o jogo estiver aberto, ele fecha na instalação."), Math.round(r.size / 1048576.0)))
-                    .setPositiveButton(Lang.t("ATUALIZAR"), (d, w) -> downloadUpdate(r))
-                    .setNegativeButton(Lang.t("Agora não"), null)
-                    .show();
+            updateFound = null;
+            offerUpdate(r);
         });
     }
 

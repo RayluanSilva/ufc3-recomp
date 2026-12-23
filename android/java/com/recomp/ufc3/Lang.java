@@ -399,7 +399,7 @@ final class Lang {
         p("Instalada: %s", "Installed: %s");
         p("PROCURAR ATUALIZAÇÃO", "CHECK FOR AN UPDATE");
         p("Avisar quando houver versão nova", "Tell me about new versions");
-        p("Uma vez por dia, ao abrir, o launcher pergunta ao GitHub qual é a última versão. Nada do celular é enviado.", "Once a day, when it opens, the launcher asks GitHub for the latest version. Nothing about the phone is sent.");
+        p("Ao abrir, o launcher pergunta ao GitHub qual é a última versão e mostra as novidades. Nada do celular é enviado.", "When it opens, the launcher asks GitHub for the latest version and shows what is new. Nothing about the phone is sent.");
         p("O app baixa a versão nova do GitHub, confere o arquivo e abre o instalador do Android. Os saves e as opções continuam. Na primeira vez o Android pede para permitir a instalação por este app.", "The app downloads the new version from GitHub, checks the file and opens Android's installer. Saves and options stay. The first time, Android asks you to allow installs by this app.");
         p("ATUALIZAR PARA A v%s", "UPDATE TO v%s");
         p("Procurando atualização...", "Checking for an update...");
