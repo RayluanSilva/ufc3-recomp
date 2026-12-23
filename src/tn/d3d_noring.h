@@ -37,6 +37,7 @@
 
 #include "census_flush.h"  // S102 CEN1 (UFC: src/tn/census_flush.h)
 #include "guest_gpu_only.h"  // lane 241 (3b)
+#include <utility>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 #include <algorithm>
@@ -212,6 +213,41 @@ inline constexpr const char* kCounterNames[kCounterCount] = {
     "enter",      "leave",     "refused_no_gpu_bit", "refused_abi", "verify_ok", "verify_bad",
     "regs",       "fb_display"};
 
+// The deferred entries: words appended in blocks (one entry per draw; a vector's push_back x 7 + insert was ~7% of the render command
+// thread). The memory is kept from segment to segment; a rare huge block is given back.
+struct WordBuf {
+  uint32_t* d = nullptr;
+  size_t n = 0, cap = 0;
+  WordBuf() = default;
+  WordBuf(const WordBuf&) = delete;
+  WordBuf& operator=(const WordBuf&) = delete;
+  ~WordBuf() { std::free(d); }
+  uint32_t* Append(size_t count) {
+    if (n + count > cap) {
+      const size_t want = std::max<size_t>(n + count, cap ? cap * 2 : 16384);
+      void* p = std::realloc(d, want * sizeof(uint32_t));
+      if (!p) std::abort();
+      d = static_cast<uint32_t*>(p);
+      cap = want;
+    }
+    uint32_t* at = d + n;
+    n += count;
+    return at;
+  }
+  void Clear() {
+    n = 0;
+    if (cap > (1u << 19)) {
+      std::free(d);
+      d = nullptr;
+      cap = 0;
+    }
+  }
+  void Swap(WordBuf& o) {
+    std::swap(d, o.d);
+    std::swap(n, o.n);
+    std::swap(cap, o.cap);
+  }
+};
 struct State {
   lay::Shared shared;
   std::vector<uint32_t> storage;
@@ -220,7 +256,8 @@ struct State {
   std::atomic<int> abi{-1};             // -1 unknown, 0 absent / different, 1 matches
   std::atomic<bool> attached{false};    // the SDK has been given the block
   std::atomic<bool> defer{false};       // entries wait in `pending` for the kick (see FlushPending)
-  std::vector<uint32_t> pending;
+  WordBuf pending;
+  WordBuf flushing;       // the entries being pushed (under flush_mutex); swapped with `pending`, so both keep their memory
   std::mutex pending_mutex;
   std::mutex flush_mutex;  // held across taking the pending entries and pushing them (review A2: another thread's push must not pass them)
   std::atomic<uint32_t> ticket{0};
@@ -343,19 +380,20 @@ inline bool Deferring() { return g_state.defer.load(std::memory_order_relaxed); 
 inline void FlushPending() {
   State& s = g_state;
   std::lock_guard<std::mutex> flush_lock(s.flush_mutex);
-  std::vector<uint32_t> take;
+  WordBuf& take = s.flushing;
   {
     std::lock_guard<std::mutex> lock(s.pending_mutex);
-    take.swap(s.pending);
+    take.Swap(s.pending);
   }
-  for (size_t at = 0; at < take.size();) {
-    const uint32_t w0 = take[at], total = w0 >> 8;
-    if (total < lay::kHeaderDwords || at + total > take.size()) break;  // (cannot happen: entries are appended whole)
+  for (size_t at = 0; at < take.n;) {
+    const uint32_t w0 = take.d[at], total = w0 >> 8;
+    if (total < lay::kHeaderDwords || at + total > take.n) break;  // (cannot happen: entries are appended whole)
     uint32_t f[6];
-    for (uint32_t i = 0; i < 6; ++i) f[i] = take[at + 1 + i];
-    PushNow(lay::Kind(w0 & 0xFF), f, take.data() + at + lay::kHeaderDwords, total - lay::kHeaderDwords);
+    for (uint32_t i = 0; i < 6; ++i) f[i] = take.d[at + 1 + i];
+    PushNow(lay::Kind(w0 & 0xFF), f, take.d + at + lay::kHeaderDwords, total - lay::kHeaderDwords);
     at += total;
   }
+  take.Clear();
 }
 
 inline void Push(lay::Kind kind, const uint32_t (&f)[6], const uint32_t* words, uint32_t n) {
@@ -368,10 +406,11 @@ inline void Push(lay::Kind kind, const uint32_t (&f)[6], const uint32_t* words, 
   bool too_big = false;
   {
     std::lock_guard<std::mutex> lock(s.pending_mutex);
-    s.pending.push_back(uint32_t(kind) | ((lay::kHeaderDwords + n) << 8));
-    for (uint32_t i = 0; i < 6; ++i) s.pending.push_back(f[i]);
-    if (n) s.pending.insert(s.pending.end(), words, words + n);
-    too_big = s.pending.size() > (4u << 20);  // 16 MB: a segment is far smaller; bound the memory, not the ordering
+    uint32_t* w = s.pending.Append(7 + size_t(n));
+    w[0] = uint32_t(kind) | ((lay::kHeaderDwords + n) << 8);
+    for (uint32_t i = 0; i < 6; ++i) w[1 + i] = f[i];
+    if (n) std::memcpy(w + 7, words, size_t(n) * sizeof(uint32_t));
+    too_big = s.pending.n > (4u << 20);  // 16 MB: a segment is far smaller; bound the memory, not the ordering
   }
   if (too_big) FlushPending();
 }

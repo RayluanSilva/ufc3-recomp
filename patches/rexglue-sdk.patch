@@ -8297,10 +8297,10 @@ index 9d2a8485..330329e1 100644
    // uintmax_t to ensure uint64_t and pointer alignment of all structures.
 diff --git a/include/rex/graphics/vulkan/native/native_renderer.h b/include/rex/graphics/vulkan/native/native_renderer.h
 new file mode 100644
-index 00000000..519b51e1
+index 00000000..ab81cc7c
 --- /dev/null
 +++ b/include/rex/graphics/vulkan/native/native_renderer.h
-@@ -0,0 +1,3523 @@
+@@ -0,0 +1,3525 @@
 +#pragma once
 +/**
 + * The native renderer (wwe2k14 patch, Session 38).
@@ -11561,6 +11561,8 @@ index 00000000..519b51e1
 +  // half-pixel offset gap filled as the game's copy fills it.
 +  int16_t OwnedSnapshot(uint32_t gap = 0);
 +  bool OwnedStencilClearInPass(const Draw& draw);  // (ufc3 patch, gpu_owned_stencil_clear_in_pass)
++  bool OwnedStencilClearToHolders(const Draw& draw);  // ufc3 patch (gpu_owned_stencil_adopt_draw)
++  void OwnedStencilDefineLater(OwnedPass& q, uint32_t value);
 +  int16_t OwnedRectSnapshot(uint32_t x, uint32_t y, uint32_t width, uint32_t height);  // (ufc3 patch, gpu_owned_rect_page_new)
 +  void OwnedEndCommitted(const char* why = "");
 +  VkRenderPass owned_render_passes_[kOwnedPasses][kPostTargetClasses] = {};
@@ -94559,10 +94561,10 @@ index 00000000..1cf0e347
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/native/d3d_copy_records.cpp b/src/graphics/vulkan/native/d3d_copy_records.cpp
 new file mode 100644
-index 00000000..8aedf3f5
+index 00000000..62d1218b
 --- /dev/null
 +++ b/src/graphics/vulkan/native/d3d_copy_records.cpp
-@@ -0,0 +1,658 @@
+@@ -0,0 +1,659 @@
 +// wwe2k14 patch (Session 87, D3D layer family F2): the copy-family records (include/rex/graphics/d3d_copy.h) executed
 +// into the owned frame. The game's Clear arrives as a record built from the D3D device object (the call's arguments,
 +// the bound surfaces' words, the device's surface shadows, the clipped rectangle) - no packets of the library's clear
@@ -95201,6 +95203,7 @@ index 00000000..8aedf3f5
 +  if (colour) { const int32_t fr[4] = {int32_t(d.fill_rect[0]), int32_t(d.fill_rect[1]), int32_t(d.fill_rect[2]), int32_t(d.fill_rect[3])}; OwnedNoteColourClear(d.color_info, surface_info, sx, fr, frame_); }  // (ufc3 patch: gpu_owned_start_depth_needs_clear reads it)
 +  if (!colour && !depth && stencil) OwnedNoteStencilOnlyClear(d.depth_info & 0xFFF, uint32_t(sem[kStencil] & 0xFF));  // (ufc3 patch: gpu_owned_start_depth reads it)
 +  if (!colour && !depth && stencil && OwnedStencilClearInPass(d)) return true;  // (ufc3 patch, gpu_owned_stencil_clear_in_pass)
++  if (!colour && !depth && stencil && OwnedStencilClearToHolders(d)) return true;  // (ufc3 patch, gpu_owned_stencil_adopt_draw)
 +  if (OwnedTakeDraw(d)) return true;
 +  if (!pend) return false;
 +  // (Session 92, M4f-B) Not taken: the clear is the surface's PENDING clear (OwnedPendClearMake ends what holds the surface first, so no later draw lands in a pass that lacks the clear).
@@ -134424,10 +134427,10 @@ index 00000000..06e8081c
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_steps.cpp b/src/graphics/vulkan/native/owned_steps.cpp
 new file mode 100644
-index 00000000..d4b67045
+index 00000000..96645e61
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_steps.cpp
-@@ -0,0 +1,9197 @@
+@@ -0,0 +1,9274 @@
 +// wwe2k14 patch (Session 80, OWN_RENDERER_PLAN.md "The shadows" step 2; gpu_native_own_steps). Owned steps: a pass of
 +// the 360's frame whose output is only ever read through its copy, drawn into an exact-size image of ours instead of
 +// the truth images. On the console such a draw goes into an EDRAM surface laid out in 80-pixel tiles (a 256x256
@@ -134790,6 +134793,10 @@ index 00000000..d4b67045
 +REXCVAR_DEFINE_BOOL(gpu_owned_stencil_clear_in_pass, false, "GPU/Native",
 +                    "ufc3 patch (owned-only, D3dClear): a stencil-only record clear of the depth surface the pending owned pass keeps with its stencil is "
 +                    "cleared inside that pass (vkCmdClearAttachments). Off = the 2K14 behaviour: a stencil-only clear is lost (counted)");
++REXCVAR_DEFINE_BOOL(gpu_owned_stencil_adopt_draw, true, "GPU/Native",
++                    "ufc3 patch: a colour-less stencil draw whose depth is held by a pass without a defined stencil joins that pass, its stencil defined first "
++                    "(the last stencil-only clear's value, else 0) and its depth kept; a stencil-only clear no open pass takes is applied when the pass that "
++                    "holds the surface goes on. Off = the draw is dropped ('the owned pass keeps no stencil') and the clear is lost");
 +REXCVAR_DEFINE_BOOL(gpu_owned_stencil_clear_adopt, false, "GPU/Native",
 +                    "ufc3 patch (with gpu_owned_stencil_clear_in_pass): a stencil-only clear of the whole box of a pass that keeps depth but no defined "
 +                    "stencil is taken too, and the pass keeps stencil from then on. Off = refused (reason 4), the clear is lost");
@@ -136757,6 +136764,41 @@ index 00000000..d4b67045
 +  return true;
 +}
 +
++void NativeRenderer::OwnedStencilDefineLater(OwnedPass& q, uint32_t value) {
++  // The pass is closed: its next render pass begins with this stencil (the depth is loaded, or defined by an init already waiting).
++  if (!q.depth_init) {
++    q.depth_init = true;
++    q.depth_init_stencil_only = true;
++    q.depth_init_value.depth = 0.0f;
++  }
++  q.depth_init_value.stencil = value;
++  q.stencil = true;
++  q.graph_snap = false;
++}
++
++bool NativeRenderer::OwnedStencilClearToHolders(const Draw& draw) {
++  // ufc3 patch (gpu_owned_stencil_adopt_draw): a stencil-only clear that no open pass takes. Its value is noted (OwnedNoteStencilOnlyClear) and every
++  // pass that starts a stencil begins with it; the closed passes and records that already hold this surface with a stencil get it when they go on.
++  if (!REXCVAR_GET(gpu_owned_stencil_adopt_draw) || !owned_frame_on_ || owned_replaying_ || !OwnedOnly() || draw.truth_depth < 0) return false;
++  int32_t rect[4];
++  TruthDrawRect(draw, rect);
++  if (rect[0] > 0 || rect[1] > 0) return false;
++  const auto holds = [&](const OwnedPass& q) { return q.depth && !q.rec_depth_gone && !q.fill_only && q.depth_slot == draw.truth_depth; };
++  const auto part = [&](const OwnedPass& q) { return holds(q) && q.stencil && (rect[2] < int32_t(q.host_width) || rect[3] < int32_t(q.host_height)); };
++  if ((owned_pending_.valid && holds(owned_pending_)) || (!owned_held_.draws.empty() && owned_held_.depth == draw.truth_depth)) return false;
++  for (const OwnedPass& q : owned_parked_) if (part(q)) return false;
++  for (const OwnedPass& q : owned_newest_) if (part(q)) return false;
++  for (OwnedPass& q : owned_parked_) if (holds(q) && q.stencil) OwnedStencilDefineLater(q, uint32_t(draw.stencil_refs[0]));
++  for (OwnedPass& q : owned_newest_) if (holds(q) && q.stencil) OwnedStencilDefineLater(q, uint32_t(draw.stencil_refs[0]));
++  static uint64_t taken = 0;
++  ++taken;
++  if (taken <= 4 || (taken & (taken - 1)) == 0) {
++    REXGPU_INFO("[native][owned-only] frame {}: stencil-only clear #{} kept for the pass that goes on with depth slot {} (value {})", frame_, taken,
++                draw.truth_depth, uint32_t(draw.stencil_refs[0]));
++  }
++  return true;
++}
++
 +bool NativeRenderer::OwnedDepthClearPend(const Draw& d) {
 +  // A depth(-stencil)-only clear (colour mask 0) that no owned pass takes (OwnedDepthClearInPass declined: no pass / another depth surface). Whole and
 +  // exact only (the depth through ALWAYS, written whole to the draw's constant), with a pipeline to replay it by. A colour clear held for the same depth
@@ -137931,6 +137973,44 @@ index 00000000..d4b67045
 +           (!draw.raster.stencil || q.stencil) && rect[0] >= 0 && rect[1] >= 0 &&
 +           rect[2] <= int32_t(q.host_width) && rect[3] <= int32_t(q.host_height);
 +  };
++  // ufc3 patch (gpu_owned_stencil_adopt_draw): the presentation's full-screen depth / stencil draw (vs A671D92A2F4E668B) found its depth in a pass that
++  // keeps no stencil and was dropped (up to 3 a frame in the entrances and the winner's scene). The image has a stencil aspect: it is defined and the
++  // pass keeps stencil from here; its depth is kept.
++  if (colourless && frame && draw.raster.stencil && !draw.restore && REXCVAR_GET(gpu_owned_stencil_adopt_draw) && OwnedOnly()) {
++    const auto fits_but_stencil = [&](const OwnedPass& q) {
++      return !q.fill_only && !q.stencil && !q.dres && !q.half && q.image >= 0 && q.kind == 1 && q.pitch_tiles == pitch && q.depth && !q.rec_depth_gone &&
++             q.depth_slot == draw.truth_depth && rect[0] >= 0 && rect[1] >= 0 && rect[2] <= int32_t(q.host_width) && rect[3] <= int32_t(q.host_height);
++    };
++    bool have = p.valid && fits_of(p);
++    for (const OwnedPass& q : owned_parked_) have = have || (q.valid && fits_of(q));
++    for (const OwnedPass& q : owned_newest_) have = have || (q.committed && !q.fill_only && fits_of(q));
++    OwnedPass* host = nullptr;
++    if (!have) {
++      if (p.valid && fits_but_stencil(p)) host = &p;
++      for (size_t k = owned_parked_.size(); k-- > 0 && !host;) if (fits_but_stencil(owned_parked_[k])) host = &owned_parked_[k];
++      for (size_t k = owned_newest_.size(); k-- > 0 && !host;) if (owned_newest_[k].committed && fits_but_stencil(owned_newest_[k])) host = &owned_newest_[k];
++    }
++    if (host) {
++      uint32_t value = 0;
++      if (!OwnedStencilOnlyFor(OwnedSlotKey(draw.truth_depth).base, value)) value = 0;
++      if (host->open) {
++        VkClearAttachment clear = {};
++        clear.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
++        clear.clearValue.depthStencil = {0.0f, value};
++        const VkClearRect whole = {{{0, 0}, {owned_images_[host->image].width, owned_images_[host->image].height}}, 0, 1};
++        command_processor_.deferred_command_buffer().CmdVkClearAttachments(1, &clear, 1, &whole);
++        host->stencil = true;
++      } else {
++        OwnedStencilDefineLater(*host, value);
++      }
++      static uint64_t adopted = 0;
++      ++adopted;
++      if (adopted <= 8 || (adopted & (adopted - 1)) == 0) {
++        REXGPU_INFO("[native][owned-only] frame {}: stencil draw #{} joins a pass that kept no stencil (vs {:016X}, depth slot {}, stencil {}, open {}, base {})", frame_,
++                    adopted, draw.vertex_shader_hash, draw.truth_depth, value, host->open, host->base);
++      }
++    }
++  }
 +  // (Session 82: a parked committed pass this draw fits is taken up again - the pending one, if it is a committed pass,
 +  // ends.)
 +  if (frame && !owned_parked_.empty() && !(p.valid && fits_of(p)) && (!p.valid || p.committed || OwnedChains())) {
