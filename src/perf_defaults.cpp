@@ -115,6 +115,9 @@ constexpr Flag kPerfDefaults[] = {
     // "MakeRangeValid calls with hot pages" in [s95][HOTPAGES] after a fight; 0 turns it off.
     {"gpu_hot_pages_gap", "2"},
     {"gpu_hot_pages_live_watch", "true"},
+    // 2026-12-23: cheaper lookups on the command thread, same results (the list of dropped pages was scanned for every
+    // sampled page; ~20 passes a fight frame are dropped, so the list is seldom empty).
+    {"gpu_cp_trim", "true"},
     // Loads that rewrite the whole image (~11 a frame) start from the undefined layout: no preserve of old contents.
     {"vulkan_texture_load_discard_old", "true"},
 };

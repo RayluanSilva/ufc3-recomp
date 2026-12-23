@@ -394,8 +394,10 @@ inline Fail PatchedVertexShader(PPCContext& ctx, uint8_t* base, uint32_t dev, ui
   FastTls& ftls = t_fast_tls;
   auto& t_fast = ftls.fast;
   std::vector<uint8_t>& skey = ftls.skey;
-  skey.clear();
-  auto put = [&](const void* p, size_t n) { skey.insert(skey.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
+  // (ufc3 perf 2026-12-23: sized once and copied into, instead of a vector insert per field: 0.2% of the process in a fight.)
+  skey.resize(13 + (patch ? 4 + 12 * size_t(count) + 24 : 0));
+  uint8_t* key_at = skey.data();
+  auto put = [&](const void* p, size_t n) { std::memcpy(key_at, p, n); key_at += n; };
   const uint8_t tag = patch ? 'P' : 'C';
   put(&tag, 1);
   put(&vs, 4);

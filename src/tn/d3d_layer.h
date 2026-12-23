@@ -310,10 +310,14 @@ struct Record {
   }
   // RUN: `count` values for registers first .. first + count - 1 (values already in host order).
   void AddRun(uint32_t first, const uint32_t* values, uint32_t count) {
-    item_at.push_back(uint32_t(w.size()));
-    w.push_back((1u << 28) | count);
-    w.push_back(first);
-    w.insert(w.end(), values, values + count);
+    // (ufc3 perf 2026-12-23: one resize and a copy, as AddRunFromShadow; the vector insert was 0.9% of the process in a fight.)
+    const size_t at = w.size();
+    item_at.push_back(uint32_t(at));
+    w.resize(at + 2 + count);
+    uint32_t* d = w.data() + at;
+    d[0] = (1u << 28) | count;
+    d[1] = first;
+    std::memcpy(d + 2, values, 4 * size_t(count));
     ++runs;
     run_registers += count;
   }

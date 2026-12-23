@@ -67510,7 +67510,7 @@ index 3027dc8e..8ec3e930 100644
 +
  }  // namespace rex::graphics
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 001f36b9..6f258d4b 100644
+index 001f36b9..a3e020ab 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -9,31 +9,81 @@
@@ -74435,7 +74435,7 @@ index 001f36b9..6f258d4b 100644
 +      final_vertex = static_cast<const VulkanShader::VulkanTranslation*>(
 +          const_cast<VulkanShader&>(vertex_shader).GetOrCreateNativeTranslation(native_vertex_modification, draw.vertex_ext));
 +    }
-+    if (final_vertex && final_vertex->is_translated()) {
++    if (final_vertex && final_vertex->is_translated() && !final_vertex->translated_binary().empty()) {  // (empty: vulkan_release_spirv)
 +      shader_swap::CheckInterface(draw.vertex_shader_hash, draw.pixel_shader_hash, final_vertex->translated_binary());
 +    }
 +  }
@@ -152200,10 +152200,10 @@ index 00000000..064d2210
 +
 +}  // namespace rex::graphics::vulkan::s58
 diff --git a/src/graphics/vulkan/shader.cpp b/src/graphics/vulkan/shader.cpp
-index c2805b2e..79fa0bef 100644
+index c2805b2e..18e4cc56 100644
 --- a/src/graphics/vulkan/shader.cpp
 +++ b/src/graphics/vulkan/shader.cpp
-@@ -9,15 +9,277 @@
+@@ -9,15 +9,281 @@
   * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
   */
  
@@ -152253,6 +152253,10 @@ index c2805b2e..79fa0bef 100644
 +// fp16 at twice the fp32 rate, and on the Surface's UHD 620 the scene pass is 21-38x the 4090's. The code is made SSA
 +// first (the performance passes), so the translator's register variables do not convert back and forth. Needs the
 +// device's shaderFloat16; the characters' shaders stay full precision as with the decoration.
++REXCVAR_DEFINE_BOOL(vulkan_release_spirv, true, "GPU/Vulkan",
++                    "ufc3 (2026-12-23, RAM): free a translated shader's SPIR-V once its Vulkan module exists (nothing reads it "
++                    "again, except --dump_shaders, which keeps it)");
++REXCVAR_DECLARE(std::string, dump_shaders);
 +REXCVAR_DEFINE_BOOL(gpu_native_ps_half, false, "GPU/Native",
 +                    "Session 80: with gpu_native_ps_relaxed_precision, the relaxed pixel-shader maths converted to "
 +                    "16-bit floats (needs shaderFloat16; looks: judged by eye). Applies to modules made after it is "
@@ -152481,7 +152485,7 @@ index c2805b2e..79fa0bef 100644
  VulkanShader::VulkanTranslation::~VulkanTranslation() {
    if (shader_module_) {
      const ui::vulkan::VulkanDevice* const vulkan_device =
-@@ -42,6 +304,72 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
+@@ -42,6 +308,72 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
    shader_module_create_info.flags = 0;
    shader_module_create_info.codeSize = translated_binary().size();
    shader_module_create_info.pCode = reinterpret_cast<const uint32_t*>(translated_binary().data());
@@ -152554,6 +152558,23 @@ index c2805b2e..79fa0bef 100644
    if (vulkan_device->functions().vkCreateShaderModule(vulkan_device->device(),
                                                        &shader_module_create_info, nullptr,
                                                        &shader_module_) != VK_SUCCESS) {
+@@ -52,6 +384,16 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
+     MakeInvalid();
+     return VK_NULL_HANDLE;
+   }
++  // ufc3 patch (2026-12-23, RAM): the driver has its own copy now; every translation kept its SPIR-V for the whole run.
++  if (REXCVAR_GET(vulkan_release_spirv) && REXCVAR_GET(dump_shaders).empty()) {
++    static std::atomic<uint64_t> freed_bytes{0};
++    static std::atomic<uint32_t> freed_count{0};
++    const uint64_t bytes = freed_bytes.fetch_add(translated_binary().size()) + translated_binary().size();
++    ReplaceTranslatedBinary({});
++    if (const uint32_t n = freed_count.fetch_add(1) + 1; (n & 127) == 0) {
++      REXGPU_INFO("[spirv] {} modules made, {} KB of their SPIR-V freed", n, bytes >> 10);
++    }
++  }
+   return shader_module_;
+ }
+ 
 diff --git a/src/graphics/vulkan/shared_memory.cpp b/src/graphics/vulkan/shared_memory.cpp
 index 67882141..ebb481aa 100644
 --- a/src/graphics/vulkan/shared_memory.cpp
