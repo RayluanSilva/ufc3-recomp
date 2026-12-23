@@ -275,7 +275,8 @@ inline bool WaitFor(P pred, uint32_t timeout_ms) {
 // ------------------------------------------------------------------------------------------------------------------------------
 // The producer side of the queue
 // ------------------------------------------------------------------------------------------------------------------------------
-inline constexpr uint32_t kStorageDwords = 1u << 23;  // 32 MB
+// (ufc3 2026-12-23, RAM: 16 MB, was 32 MB; a fight was seen 0.44 M dwords deep, and a full queue only makes the producer wait)
+inline constexpr uint32_t kStorageDwords = 1u << 22;
 
 inline void EnsureStorage() {
   State& s = g_state;
