@@ -10,7 +10,7 @@ import android.graphics.drawable.Drawable;
 
 // The launcher's line icons, drawn on a 24 x 24 grid (the APK has no drawable resources).
 final class Icon extends Drawable {
-    static final int HOME = 0, DISC = 1, SCREEN = 2, PAD = 3, BOX = 4, SAVE = 5, MOD = 6, UPDATE = 7, PLAY = 8, LEAF = 9;
+    static final int HOME = 0, DISC = 1, SCREEN = 2, PAD = 3, BOX = 4, SAVE = 5, MOD = 6, UPDATE = 7, PLAY = 8;
 
     private final int kind, size;
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -90,15 +90,6 @@ final class Icon extends Drawable {
                 c.drawPath(poly(true, 7.5f, 5, 18.5f, 12, 7.5f, 19), fill);
                 c.drawPath(poly(true, 7.5f, 5, 18.5f, 12, 7.5f, 19), line);
                 break;
-            case LEAF: {
-                Path p = new Path();
-                p.moveTo(5, 19);
-                p.cubicTo(3, 9, 10, 4, 20, 4);
-                p.cubicTo(20.5f, 14, 15, 20.5f, 7.5f, 17);
-                c.drawPath(p, line);
-                c.drawLine(5, 19, 13, 11, line);
-                break;
-            }
             default:
                 break;
         }

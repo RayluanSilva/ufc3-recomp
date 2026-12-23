@@ -132,7 +132,6 @@ public class LauncherActivity extends Activity {
         buildUi();
         boolean noAuto = getIntent().getBooleanExtra(EXTRA_NO_AUTOSTART, false);
         if (b == null && !noAuto && prefs.getBoolean("auto_start", false) && gameReady()) play();
-        else autoCheckUpdate();
     }
 
     @Override
@@ -153,6 +152,7 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        autoCheckUpdate();  // here and not in onCreate: opened again while still in memory, the launcher only resumes
         String pending = prefs.getString("mod_pending", "");  // back from the storage permission screen
         if (!pending.isEmpty() && !busy && storageAccess()) checkMod(new File(pending));
         refreshStatus();
@@ -331,11 +331,7 @@ public class LauncherActivity extends Activity {
 
         LinearLayout quick = new LinearLayout(this);
         quick.setOrientation(LinearLayout.VERTICAL);
-        quick.addView(tile("Modo economia", Icon.LEAF, prefs.getBoolean("eco_mode", false), on -> {
-            prefs.edit().putBoolean("eco_mode", on).apply();
-            refreshStatus();
-        }));
-        if (!modPath().isEmpty()) quick.addView(tile("Jogar com o mod", Icon.MOD, prefs.getBoolean("mod_on", false), on -> {
+        if (!modPath().isEmpty()) quick.addView(tile(modSwitch(), Icon.MOD, prefs.getBoolean("mod_on", false), on -> {
             prefs.edit().putBoolean("mod_on", on).apply();
             showPage(PAGE_HOME);
         }));
@@ -683,6 +679,7 @@ public class LauncherActivity extends Activity {
     private String modPath() { return prefs.getString("mod_path", ""); }
     private String modKind() { return prefs.getString("mod_kind", ModFolder.REBORN); }
     private String modName() { return ModFolder.describe(prefs.getString("mod_name", ModFolder.VERSION), prefs.getInt("mod_files", 0)); }
+    private String modSwitch() { return modKind().equals(ModFolder.REBORN) ? "Undisputed Reborn" : "Jogar com o mod"; }
     private boolean rebornOn() { return modOn() && modKind().equals(ModFolder.REBORN); }
     boolean modOn() { return prefs.getBoolean("mod_on", false) && !modPath().isEmpty() && (modBuilt() || !modKind().equals(ModFolder.REBORN)); }
     private boolean modReady() { return ModFolder.ready(modKind(), modPath(), extracted() ? gameDir() : null); }
@@ -731,7 +728,7 @@ public class LauncherActivity extends Activity {
         if (have) {
             LinearLayout row = cardBox();
             Switch sw = tint(new Switch(this));
-            sw.setText(Lang.t("Jogar com o mod"));
+            sw.setText(Lang.t(modSwitch()));
             sw.setTextColor(TEXT);
             sw.setChecked(prefs.getBoolean("mod_on", false));
             sw.setOnCheckedChangeListener((b, on) -> {
@@ -1138,7 +1135,7 @@ public class LauncherActivity extends Activity {
     private void autoCheckUpdate() {
         if (!prefs.getBoolean("update_check", true)) return;
         long now = System.currentTimeMillis(), last = prefs.getLong("update_last", 0);
-        if (now >= last && now - last < 10L * 60 * 1000) return;  // (going in and out of the game asks once)
+        if (now >= last && now - last < 60_000L) return;
         new Thread(() -> {
             try {
                 Updater.Release r = Updater.latest();
@@ -1155,8 +1152,8 @@ public class LauncherActivity extends Activity {
         }, "update check").start();
     }
 
-    // The window with the news, by itself: only over the launcher (not the game, another window or a copy), and the same version
-    // once a day; the button stays on the screen.
+    // The window with the news, by itself: only over the launcher (not the game, another window or a copy), and after
+    // "Agora não" the same version waits a day; the button stays on the screen.
     private void offerFoundUpdate() {
         Updater.Release r = updateFound;
         if (r == null || busy || isFinishing() || !hasWindowFocus()) return;
@@ -1164,7 +1161,6 @@ public class LauncherActivity extends Activity {
         if (!prefs.getBoolean("update_check", true) || !Updater.newer(r.version, Updater.installed(this))) return;
         long now = System.currentTimeMillis(), shown = prefs.getLong("update_shown", 0);
         if (r.version.equals(prefs.getString("update_shown_version", "")) && now >= shown && now - shown < 24L * 3600 * 1000) return;
-        prefs.edit().putString("update_shown_version", r.version).putLong("update_shown", now).apply();
         offerUpdate(r);
     }
 
@@ -1173,7 +1169,8 @@ public class LauncherActivity extends Activity {
                 .setTitle(Lang.f("Atualizar para a v%s?", r.version))
                 .setMessage(r.news + "\n\n" + String.format(Locale.ROOT, Lang.t("Download de %d MB. Se o jogo estiver aberto, ele fecha na instalação."), Math.round(r.size / 1048576.0)))
                 .setPositiveButton(Lang.t("ATUALIZAR"), (d, w) -> downloadUpdate(r))
-                .setNegativeButton(Lang.t("Agora não"), null)
+                .setNegativeButton(Lang.t("Agora não"), (d, w) -> prefs.edit().putString("update_shown_version", r.version)
+                        .putLong("update_shown", System.currentTimeMillis()).apply())
                 .show();
     }
 
