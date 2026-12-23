@@ -244,9 +244,9 @@ final class Lang {
                 "An Xbox controller drawn over the game: sticks, D-pad, A B X Y, bumpers, triggers, stick clicks and Start / Back at the top.");
         p("APARÊNCIA", "LOOK");
         p("Skin dos botões", "Button skin");
-        p("Octógono UFC = botões em octógono com um ícone de MMA para cada golpe. Minha imagem = o arquivo skin.png "
+        p("Octógono UFC = botões em octógono com um ícone de MMA para cada golpe. Com o Undisputed Reborn ligado, eles ficam dourados. Minha imagem = o arquivo skin.png "
                 + "(1280 x 2560, no formato das outras skins) na pasta Android/data/com.recomp.ufc3/files. Vale com \"Botões por tela\" ligado.",
-                "UFC octagon = octagonal buttons with an MMA icon for each strike. My picture = the file skin.png "
+                "UFC octagon = octagonal buttons with an MMA icon for each strike. With Undisputed Reborn on, they turn gold. My picture = the file skin.png "
                 + "(1280 x 2560, laid out like the other skins) in the folder Android/data/com.recomp.ufc3/files. Works with \"Buttons per screen\" on.");
         p("Clássica", "Classic");
         p("Octógono UFC", "UFC octagon");

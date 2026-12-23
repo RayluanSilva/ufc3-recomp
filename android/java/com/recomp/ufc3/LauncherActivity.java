@@ -66,11 +66,14 @@ public class LauncherActivity extends Activity {
     static final String EXTRA_ARGS = "com.recomp.ufc3.ARGS", EXTRA_GAME_URI = "com.recomp.ufc3.GAME_URI",
             EXTRA_TOUCH = "com.recomp.ufc3.TOUCH", EXTRA_NO_AUTOSTART = "no_autostart", EXTRA_MOD = "com.recomp.ufc3.MOD";
     private static final int REQ_GAME = 1, REQ_DLC = 2, REQ_EXPORT = 3, REQ_IMPORT = 4, REQ_DRIVER = 5, REQ_MOD = 6;
-    private static final int RED = 0xFFD7141A, BG = 0xFF0E0E10, CARD = 0xFF1A1A1E, TEXT = 0xFFF2F2F2, DIM = 0xFF9A9AA2;
+    private static final int RED = 0xFFD7141A, GOLD = 0xFFD9A62E, BG = 0xFF0E0E10, CARD = 0xFF1A1A1E, TEXT = 0xFFF2F2F2, DIM = 0xFF9A9AA2;
     private static final String[] PAGES = {"ARQUIVOS DO JOGO", "GRÁFICOS", "CONTROLES NA TELA", "DLC", "SAVES", "MODS", "ATUALIZAÇÃO"};
     private static final int PAGE_MODS = 5, PAGE_UPDATE = 6;
 
     private SharedPreferences prefs;
+    // The look follows what JOGAR starts: the original game's cover and red, or Undisputed Reborn's cover and gold.
+    private boolean rebornLook;
+    private int accent = RED;
     private LinearLayout page, tabs;
     private TextView status;
     private Button updateButton;  // under the status line, while a newer version is out
@@ -159,6 +162,8 @@ public class LauncherActivity extends Activity {
 
     // ---------------------------------------------------------------- UI frame
     private void buildUi() {
+        rebornLook = rebornOn();
+        accent = rebornLook ? GOLD : RED;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
@@ -175,7 +180,7 @@ public class LauncherActivity extends Activity {
         round.setColor(0xFF1A1A1E);
         cover.setBackground(round);
         cover.setClipToOutline(true);
-        try (InputStream in = getAssets().open("cover.jpg")) {
+        try (InputStream in = getAssets().open(rebornLook ? "cover_reborn.jpg" : "cover.jpg")) {
             Bitmap bmp = BitmapFactory.decodeStream(in);
             cover.setImageBitmap(bmp);
         } catch (Exception e) {
@@ -185,7 +190,7 @@ public class LauncherActivity extends Activity {
         LinearLayout titleBox = new LinearLayout(this);
         titleBox.setOrientation(LinearLayout.VERTICAL);
         titleBox.setPadding(dp(14), 0, 0, 0);
-        TextView title = text("UFC Undisputed 3", 22, TEXT);
+        TextView title = text(rebornLook ? "Undisputed Reborn" : "UFC Undisputed 3", 22, TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         titleBox.addView(title);
         titleBox.addView(text("Recompilação para Android", 13, DIM));
@@ -271,6 +276,7 @@ public class LauncherActivity extends Activity {
 
     private void refreshStatus() {
         if (status == null) return;
+        if (rebornLook != rebornOn()) buildUi();  // the mod was turned on or off
         String s;
         if (modOn()) s = modReady() ? Lang.f("Mod ligado: %s", modName()) : "Mod ligado, mas a pasta dele não está acessível (MODS)";
         else if (extracted()) s = "Arquivos do jogo: pasta extraída";
@@ -386,9 +392,9 @@ public class LauncherActivity extends Activity {
                 new String[] {"Automático", "Sempre", "Desligado"}, new String[] {"0", "1", "2"}, "0");
         note("Um controle de Xbox desenhado sobre o jogo: analógicos, direcional, A B X Y, bumpers, gatilhos, clique dos analógicos e Start / Back no alto.");
         section("APARÊNCIA");
-        choice("Skin dos botões", "Octógono UFC = botões em octógono com um ícone de MMA para cada golpe. Minha imagem = o arquivo skin.png "
+        choice("Skin dos botões", "Octógono UFC = botões em octógono com um ícone de MMA para cada golpe. Com o Undisputed Reborn ligado, eles ficam dourados. Minha imagem = o arquivo skin.png "
                 + "(1280 x 2560, no formato das outras skins) na pasta Android/data/com.recomp.ufc3/files. Vale com \"Botões por tela\" ligado.",
-                "touch_skin", new String[] {"Clássica", "Octógono UFC", "Minha imagem"}, new String[] {"classica", "octogono", "minha"}, "classica");
+                "touch_skin", new String[] {"Clássica", "Octógono UFC", "Minha imagem"}, new String[] {"classica", "octogono", "minha"}, "octogono");
         slider("Tamanho", "touch_size", 50, 150, 100);
         slider("Opacidade", "touch_opacity", 20, 100, 70);
         toggle("Vibrar ao tocar", "Uma vibração curta a cada botão.", "touch_vibrate", true);
@@ -456,7 +462,7 @@ public class LauncherActivity extends Activity {
             TextView t = text((name != null ? name : f.getName()) + "\n" + String.format(Locale.ROOT, "%.1f MB", f.length() / 1048576.0) + "  ·  " + f.getName(), 13, TEXT);
             row.addView(t);
             LinearLayout line = new LinearLayout(this);
-            Switch sw = new Switch(this);
+            Switch sw = tint(new Switch(this));
             sw.setText(Lang.t("Ligado"));
             sw.setTextColor(TEXT);
             sw.setChecked(!off.contains(f.getName()));
@@ -532,6 +538,7 @@ public class LauncherActivity extends Activity {
     private String modPath() { return prefs.getString("mod_path", ""); }
     private String modKind() { return prefs.getString("mod_kind", ModFolder.REBORN); }
     private String modName() { return ModFolder.describe(prefs.getString("mod_name", ModFolder.VERSION), prefs.getInt("mod_files", 0)); }
+    private boolean rebornOn() { return modOn() && modKind().equals(ModFolder.REBORN); }
     boolean modOn() { return prefs.getBoolean("mod_on", false) && !modPath().isEmpty() && (modBuilt() || !modKind().equals(ModFolder.REBORN)); }
     private boolean modReady() { return ModFolder.ready(modKind(), modPath(), extracted() ? gameDir() : null); }
     private File modView() { return new File(getFilesDir(), "mod_view"); }  // links need the app's internal storage
@@ -578,7 +585,7 @@ public class LauncherActivity extends Activity {
                 : Lang.t(modReady() ? (modOn() ? "Ligado: o JOGAR abre o mod" : "Desligado: o JOGAR abre o jogo original") : "A pasta não está acessível") + "\n" + modName() + "\n" + modPath());
         if (have) {
             LinearLayout row = cardBox();
-            Switch sw = new Switch(this);
+            Switch sw = tint(new Switch(this));
             sw.setText(Lang.t("Jogar com o mod"));
             sw.setTextColor(TEXT);
             sw.setChecked(prefs.getBoolean("mod_on", false));
@@ -1103,21 +1110,30 @@ public class LauncherActivity extends Activity {
         return g;
     }
     private GradientDrawable underline() {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] {RED, RED, BG, BG, BG, BG, BG, BG, BG, BG, BG, BG});
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] {accent, accent, BG, BG, BG, BG, BG, BG, BG, BG, BG, BG});
         return g;
+    }
+    private void paint(Button b, boolean on) {
+        b.setBackground(round(on ? accent : 0xFF2A2A30, 0));
+        b.setTextColor(on && rebornLook ? 0xFF17120A : Color.WHITE);  // white does not read on the gold
+    }
+    private Switch tint(Switch sw) {
+        int[][] st = {{android.R.attr.state_checked}, {}};
+        sw.setThumbTintList(new android.content.res.ColorStateList(st, new int[] {Color.WHITE, 0xFFB8B8C0}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(st, new int[] {accent, 0xFF4A4A52}));
+        return sw;
     }
     private Button button(String s, boolean primary) {
         Button b = new Button(this);
         b.setText(Lang.t(s));
         b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(round(primary ? RED : 0xFF2A2A30, 0));
+        paint(b, primary);
         b.setPadding(dp(14), dp(8), dp(14), dp(8));
         return b;
     }
     private void section(String s) {
-        TextView t = text(s, 12, RED);
+        TextView t = text(s, 12, accent);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(0, dp(18), 0, dp(4));
         page.addView(t);
@@ -1146,7 +1162,7 @@ public class LauncherActivity extends Activity {
     }
     private void toggle(String label, String help, String key, boolean def) {
         LinearLayout c = cardBox();
-        Switch sw = new Switch(this);
+        Switch sw = tint(new Switch(this));
         sw.setText(Lang.t(label));
         sw.setTextColor(TEXT);
         sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
@@ -1170,7 +1186,7 @@ public class LauncherActivity extends Activity {
         for (int i = 0; i < names.length; i++) {
             final String v = values[i];
             Button b = button(names[i], false);
-            b.setBackground(round(v.equals(cur) ? RED : 0xFF2A2A30, 0));
+            paint(b, v.equals(cur));
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(40));
             p.rightMargin = dp(6);
             b.setOnClickListener(x -> {
@@ -1181,7 +1197,7 @@ public class LauncherActivity extends Activity {
                     refreshStatus();
                     return;
                 }
-                for (int j = 0; j < bs.size(); j++) bs.get(j).setBackground(round(values[j].equals(v) ? RED : 0xFF2A2A30, 0));
+                for (int j = 0; j < bs.size(); j++) paint(bs.get(j), values[j].equals(v));
             });
             bs.add(b);
             row.addView(b, p);
@@ -1195,6 +1211,8 @@ public class LauncherActivity extends Activity {
         TextView t = text(label + ": " + prefs.getInt(key, def) + "%", 15, TEXT);
         c.addView(t);
         SeekBar sb = new SeekBar(this);
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
         sb.setMax(max - min);
         sb.setProgress(prefs.getInt(key, def) - min);
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {

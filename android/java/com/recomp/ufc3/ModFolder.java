@@ -30,6 +30,10 @@ final class ModFolder {
     static final String VERSION = "Undisputed Reborn 1.2";
     static final String LIBRARY = "main_reborn";
     static final String REBORN = "reborn", FULL = "full", FILES = "files";
+    /** True when JOGAR starts Undisputed Reborn (the launcher's choices): its cover, its gold and its gold buttons. */
+    static boolean rebornOn(android.content.SharedPreferences p) {
+        return p.getBoolean("mod_on", false) && !p.getString("mod_path", "").isEmpty() && p.getString("mod_kind", REBORN).equals(REBORN);
+    }
     private static final String REBORN_SHA256 = "6a8cdf67d72a81a1c8ff5548bf58e47841a8ec8a2f993187cbb6a3cfaeef22d4";
     private static final String GAME_SHA256 = "39fb34cb7c42526469e85e2a1068a34eeddcb82abcd85e0937fc35b8b363d8e8";
     private static final long REBORN_SIZE = 31555584L;

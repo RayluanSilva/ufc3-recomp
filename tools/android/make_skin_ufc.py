@@ -1,6 +1,7 @@
 # UFC touch skin: octagon buttons with one MMA icon per action. Same cells as make_skin.py (4 columns of 320x320, centre
 # (160,140), r 110; stick knob r 60; d-pad centre (160,160) r 148), so TouchPad draws either atlas the same way.
 #   python tools/android/make_skin_ufc.py android/assets/ufc_skin_octogono.png preview.jpg
+#   python tools/android/make_skin_ufc.py android/assets/ufc_skin_reborn.png preview.jpg --gold   (Undisputed Reborn)
 import math, sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageChops
 
@@ -9,6 +10,12 @@ C = 320 * S
 F = 'C:/Windows/Fonts/'
 W, INK, RED, DRED = (255, 255, 255, 255), (12, 12, 15, 255), (226, 24, 32, 255), (140, 10, 16, 255)
 STEEL = (178, 184, 194, 255)
+BEVEL, BEVEL2 = (236, 239, 244, 255), (92, 97, 108, 255)
+STICK = (((240, 243, 247, 255), (84, 88, 98, 255)), ((236, 40, 46, 255), (120, 8, 14, 255)), ((150, 12, 18, 255), (214, 28, 34, 255)))
+if '--gold' in sys.argv:
+    RED, DRED = (226, 172, 44, 255), (138, 96, 18, 255)
+    BEVEL, BEVEL2 = (255, 236, 176, 255), (122, 86, 26, 255)
+    STICK = ((BEVEL, BEVEL2), ((240, 190, 66, 255), (134, 92, 14, 255)), ((150, 104, 20, 255), (232, 178, 50, 255)))
 XA, XB, XX, XY, XG = (84, 178, 62), (220, 60, 46), (46, 124, 214), (232, 180, 36), (96, 101, 112)
 
 
@@ -55,7 +62,7 @@ def plate(accent=RED, r=118):
     sh = new()
     ImageDraw.Draw(sh).polygon(octo(r + 2, 160, 144), fill=(0, 0, 0, 210))
     img = over(img, blur(sh, 5))
-    for rad, fill in ((r, vgrad((236, 239, 244, 255), (92, 97, 108, 255), 30, 250)), (r - 5, vgrad((40, 42, 48, 255), (14, 14, 17, 255), 30, 250)),
+    for rad, fill in ((r, vgrad(BEVEL, BEVEL2, 30, 250)), (r - 5, vgrad((40, 42, 48, 255), (14, 14, 17, 255), 30, 250)),
                       (r - 8, vgrad(accent, tuple(int(c * .55) for c in accent[:3]) + (255,), 30, 250)),
                       (r - 16, vgrad((38, 39, 45, 240), (10, 10, 12, 240), 40, 240))):
         lay = new()
@@ -360,7 +367,7 @@ def stick_knob():
     sh = new()
     dot(ImageDraw.Draw(sh), 160, 145, 60, (0, 0, 0, 190))
     img = over(img, blur(sh, 4))
-    for r, top, bottom in ((60, (240, 243, 247, 255), (84, 88, 98, 255)), (54, (236, 40, 46, 255), (120, 8, 14, 255)), (41, (150, 12, 18, 255), (214, 28, 34, 255))):
+    for r, top, bottom in ((60, *STICK[0]), (54, *STICK[1]), (41, *STICK[2])):
         m = Image.new('L', (C, C), 0)
         dot(ImageDraw.Draw(m), 160, 140, r, 255)
         lay = new()
@@ -377,7 +384,7 @@ def dpad():
                                     (-h + c, a), (-h, a - c), (-h, h), (-a + c, h), (-a, h - c), (-a, -h + c), (-a + c, -h), (-h, -h), (-h, -a + c))
                      for v in ((160 + x - math.copysign(g, x)) * S, (160 + y - math.copysign(g, y)) * S)]
     img = new()
-    for g, t, b in ((0, (236, 239, 244, 255), (92, 97, 108, 255)), (5, (20, 20, 24, 255), (14, 14, 17, 255)), (8, RED, DRED), (13, (38, 39, 45, 240), (10, 10, 12, 240))):
+    for g, t, b in ((0, BEVEL, BEVEL2), (5, (20, 20, 24, 255), (14, 14, 17, 255)), (8, RED, DRED), (13, (38, 39, 45, 240), (10, 10, 12, 240))):
         lay = new()
         lay.paste(vgrad(t, b, 14, 306), (0, 0), poly_mask(pts(g)))
         img = over(img, lay)

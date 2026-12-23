@@ -109,6 +109,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         // 2026-12-19: the launcher's "Gestos na luta" (strike drag down / up = TÉCNICO / ALTURA, one DEFESA button). Before the layout is
         // read: the fight's layout key depends on it.
         TouchPad.setFightGestures(context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getBoolean("touch_fight_gestures", true));
+        pad.setGold(ModFolder.rebornOn(context.getSharedPreferences("opcoes", Context.MODE_PRIVATE)));
         pad.setDefaultText(readDefaultLayout(context));
         pad.setLayoutText(readLayout(context));
         setFocusable(false);
@@ -778,7 +779,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         // (TouchPad's C_ numbers). "minha" = the player's own file, skin.png beside touch_layout.txt; one that is missing or
         // of another size falls back to the classic art.
         private android.graphics.Bitmap loadSkin() throws java.io.IOException {
-            String skin = context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getString("touch_skin", "classica");
+            String skin = context.getSharedPreferences("opcoes", Context.MODE_PRIVATE).getString("touch_skin", "octogono");
             if (skin.equals("minha")) {
                 String f = new File(layoutFile(context).getParentFile(), "skin.png").getPath();
                 android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
@@ -790,7 +791,8 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
                 }
                 Log.w(TAG, "touch controls: " + f + " is " + o.outWidth + "x" + o.outHeight + ", not a 1280x2560 picture: classic skin");
             }
-            try (java.io.InputStream in = context.getAssets().open(skin.equals("octogono") ? "ufc_skin_octogono.png" : "ufc_skin.png")) {
+            try (java.io.InputStream in = context.getAssets().open(!skin.equals("octogono") ? "ufc_skin.png"
+                    : ModFolder.rebornOn(context.getSharedPreferences("opcoes", Context.MODE_PRIVATE)) ? "ufc_skin_reborn.png" : "ufc_skin_octogono.png")) {
                 return android.graphics.BitmapFactory.decodeStream(in);
             }
         }

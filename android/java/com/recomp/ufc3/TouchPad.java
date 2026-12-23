@@ -297,6 +297,8 @@ public final class TouchPad {
     private int set = SET_FULL, editSet = SET_FULL, curKey = -1;
     private float[][] store = new float[kSetCount][];
     private float[][] editStore;
+    private boolean gold;  // Undisputed Reborn: SALVAR in its gold
+    public void setGold(boolean on) { gold = on; }
     // The app's own default moves (assets/touch_layout_default.txt, 2026-12-23): in use while the player has no saved file, and where
     // PADRÃO goes back to. A set that is null here has the built-in places.
     private float[][] base = new float[kSetCount][];
@@ -1147,7 +1149,7 @@ public final class TouchPad {
             float[] r = editButton(k);
             boolean down = false;
             for (int pe : pointerEdit) down |= pe == k;
-            int fill = k == EDIT_DONE ? (down ? 0xFFBF2630 : 0xFF8C1C21) : (down ? 0xFF4A4E57 : 0xE62A2D33);
+            int fill = k == EDIT_DONE ? (gold ? (down ? 0xFFB8891F : 0xFF80600F) : down ? 0xFFBF2630 : 0xFF8C1C21) : (down ? 0xFF4A4E57 : 0xE62A2D33);
             float rad = (r[3] - r[1]) * 0.3f;
             p.roundRect(r[0], r[1], r[2], r[3], rad, fill, true, 0);
             p.roundRect(r[0], r[1], r[2], r[3], rad, 0xE6FFFFFF, false, stroke);
