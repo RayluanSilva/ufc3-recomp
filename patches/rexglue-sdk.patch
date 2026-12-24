@@ -117503,10 +117503,10 @@ index 00000000..9acdf2f6
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_claim.cpp b/src/graphics/vulkan/native/owned_claim.cpp
 new file mode 100644
-index 00000000..1fd3e1df
+index 00000000..c53904b6
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_claim.cpp
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,183 @@
 +// wwe2k14 patch (Session 92, M2d, Part 2): what the owned entry (owned_entry.cpp) and the command processor still take from the truth claim code - moved out of
 +// native_truth.cpp UNCHANGED so that the truth path can be compiled out (REX_TRUE_NATIVE_ONLY): the claim's reasons (a draw our pipelines cannot take), the repeat / lean
 +// claim shortcuts (their latch branch calls the owned claims), the draw's rectangle, and the cover / bounds wants.
@@ -117529,6 +117529,9 @@ index 00000000..1fd3e1df
 +REXCVAR_DEFINE_BOOL(gpu_owned_mrt_second_target, false, "GPU/Native",
 +                    "ufc3 patch (with gpu_owned_mrt_first_target): the second output of a two-target k_16_16_16_16 draw is drawn too, as a pass of its own surface, and the "
 +                    "k_16_16_16_16 copies with an exponent bias or into k_32_32_32_32_FLOAT are written into memory - the game's DXT5 compressor of the career / created fighters. Off = dropped");
++REXCVAR_DEFINE_BOOL(gpu_owned_memexport, false, "GPU/Native",
++                    "ufc3 patch (owned surfaces): a draw whose pixel shader writes guest memory (memexport) is drawn into its owned pass like any other - its writes go to the "
++                    "shared memory - instead of being refused and dropped: the game's one-pass DXT5 compressor of the career / created fighters. Off = dropped");
 +REXCVAR_DECLARE(std::string, gpu_native_truth_bounds_vs);
 +REXCVAR_DECLARE(int32_t, gpu_native_truth_debug_draws);
 +REXCVAR_DECLARE(bool, gpu_d3d_typed_lean_bind);  // (Session 94, B7: defined in owned_front_draw.cpp)
@@ -117544,7 +117547,7 @@ index 00000000..1fd3e1df
 +}
 +
 +uint32_t NativeRenderer::TruthReason(const Draw& draw, bool check_shader) const {
-+  if (draw.memexport) return kTruthMemexport;
++  if (draw.memexport && !(REXCVAR_GET(gpu_owned_memexport) && owned_surf_mode_ && draw.pixel_shader_hash)) return kTruthMemexport;
 +  if (!draw.raster.supported && !draw.raster.expanded) return kTruthPrimitive;
 +  if (((draw.surface_info >> 16) & 3) && !draw.fast_clear) return kTruthMsaa;
 +  // (ufc3 gpu_owned_mrt_first_target: under the owned surfaces a draw that also writes render targets 1-3 is drawn into target 0 alone - its other
@@ -119179,7 +119182,7 @@ index 00000000..e155145d
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_entry.cpp b/src/graphics/vulkan/native/owned_entry.cpp
 new file mode 100644
-index 00000000..2ef41b68
+index 00000000..6c6ea505
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_entry.cpp
 @@ -0,0 +1,301 @@
@@ -119450,7 +119453,7 @@ index 00000000..2ef41b68
 +// of every block into target 0 and the colour half into target 1, both are copied out and a second draw joins them. An owned pass has one colour image, so the
 +// draw is kept and drawn again - with its shader's output 1 at location 0 - into a pass of target 1's surface, just before the first copy from it.
 +void NativeRenderer::OwnedSecondTargetNote(const Draw& draw) {
-+  if (!REXCVAR_GET(gpu_owned_mrt_second_target) || draw.fast_clear || ((draw.color_info >> 16) & 0xF) != 5 || ((draw.color_info1 >> 16) & 0xF) != 5) return;
++  if (!REXCVAR_GET(gpu_owned_mrt_second_target) || draw.fast_clear || draw.memexport || ((draw.color_info >> 16) & 0xF) != 5 || ((draw.color_info1 >> 16) & 0xF) != 5) return;
 +  if (owned_second_target_frame_ != frame_) owned_second_target_.clear();  // (never copied: its descriptors are gone)
 +  owned_second_target_frame_ = frame_;
 +  if (owned_second_target_.size() >= 256) return;
@@ -124868,10 +124871,10 @@ index 00000000..1b9eaa30
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/native/owned_front_own.cpp b/src/graphics/vulkan/native/owned_front_own.cpp
 new file mode 100644
-index 00000000..5beb4334
+index 00000000..e5b802b5
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_front_own.cpp
-@@ -0,0 +1,2606 @@
+@@ -0,0 +1,2614 @@
 +// wwe2k14 patch (Session 92, M4f-C): the typed draw (TypedDraw, DrawFromBase - the one lean body, CrowdMember) and the cut's executor entries.
 +// Moved out of d3d_direct.cpp so the REX_TRUE_NATIVE_ONLY proof build can leave that file (the old record-fed lean path, the token draw handler) out.
 +// DrawFromBase is still called by the old lean path (d3d_direct.cpp Lean): one body.
@@ -126768,6 +126771,14 @@ index 00000000..5beb4334
 +    }
 +  }
 +  cp.NativeStateTouched(!cp.native_->TakeTruthForeignBind());
++  if (mx_possible) {
++    static uint64_t mx_n = 0;
++    if (++mx_n <= 256 || (mx_n & (mx_n - 1)) == 0) {
++      REXGPU_INFO("[ufc3][memexport] draw #{} ps {:016X}: refused {}, pipeline {}, {} vertices, scissor {}x{}, writes 0x{:08X}-0x{:08X}", mx_n, native_draw.pixel_shader_hash,
++                  native_draw.claim_refused, native_draw.pipeline != VK_NULL_HANDLE, native_draw.vertex_count, native_draw.scissor.extent.width,
++                  native_draw.scissor.extent.height, mx_start, mx_end);
++    }
++  }
 +  if (mx_possible) cp.IssueDraw_MemexportAfter(true);  // (M4f-B: the written ranges invalidated, the optional read-back - IssueDraw's own body)
 +  if ((src.typed && !src.crowd_member && !src.record_repeat) || attr.ok || attr.crowd_state || skin.ok) {  // (P7: a held first member has no ranges or window: it is no repeat base either)  // (Session 95: an attribute draw is not recorded as a repeat base)
 +    // (Session 92, M4f-A) The old path's repeat / lean bases describe an earlier old draw: none of them may continue across a typed draw.
@@ -134516,10 +134527,10 @@ index 00000000..06e8081c
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_steps.cpp b/src/graphics/vulkan/native/owned_steps.cpp
 new file mode 100644
-index 00000000..40b620ae
+index 00000000..2281f70e
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_steps.cpp
-@@ -0,0 +1,9278 @@
+@@ -0,0 +1,9286 @@
 +// wwe2k14 patch (Session 80, OWN_RENDERER_PLAN.md "The shadows" step 2; gpu_native_own_steps). Owned steps: a pass of
 +// the 360's frame whose output is only ever read through its copy, drawn into an exact-size image of ours instead of
 +// the truth images. On the console such a draw goes into an EDRAM surface laid out in 80-pixel tiles (a 256x256
@@ -134955,6 +134966,7 @@ index 00000000..40b620ae
 +extern uint64_t g_draw_rec_generation;  // (Session 95, r3cmd: draw_record.h)
 +}
 +REXCVAR_DECLARE(bool, gpu_owned_mrt_second_target);
++REXCVAR_DECLARE(bool, gpu_owned_memexport);
 +
 +namespace rex::graphics::vulkan::native {
 +// Session 95 (r3gpu): the pass log's shader census: per owned render pass, draws and index count per vertex / pixel shader pair ([native][passdraws]; only while gpu_native_truth_pass_log runs).
@@ -138017,7 +138029,7 @@ index 00000000..40b620ae
 +  }
 +  const bool is_64bpp = xenos::IsColorRenderTargetFormat64bpp(rt_format);
 +  if (draw.fast_clear) return refuse("kind", kOwnedReasonOther, "clear");
-+  if (draw.memexport) return refuse("kind", kOwnedReasonOther, "memexport");
++  if (draw.memexport && !(REXCVAR_GET(gpu_owned_memexport) && OwnedOnly())) return refuse("kind", kOwnedReasonOther, "memexport");  // (recorded at once, never replayed under the latch)
 +  if (draw.occlusion_query) return refuse("kind", kOwnedReasonOther, "occlusion query");
 +  if (draw.xfb_buffer != VK_NULL_HANDLE) return refuse("kind", kOwnedReasonOther, "stream out");
 +  if (!draw.instance_count) return refuse("kind", kOwnedReasonOther, "no instances");
@@ -140807,7 +140819,14 @@ index 00000000..40b620ae
 +  uint32_t w = uint32_t(info.coordinate_info.width_div_8) * 8, h = uint32_t(info.height_div_8) * 8;
 +  // (Session 82, P2: the copy's 8-pixel rounding past the box - the 320x184 copies of 320x180 - clamped to the box.)
 +  const uint32_t w_copied = w, h_copied = h;
-+  const bool box_ok = OwnedCopyBox(p, sx, sy, w, h);
++  bool box_ok = OwnedCopyBox(p, sx, sy, w, h);
++  // (ufc3 gpu_owned_memexport: a career fighter's atlas pieces - 416x480 at 352,128 of a 1152x576 pass, 224x256 at 160,64 of a 576x288 one - end one tile
++  // row or two below what was drawn. The part that exists is copied; dropped whole, the piece of skin was never written.)
++  if (!box_ok && REXCVAR_GET(gpu_owned_memexport) && OwnedOnly() && !front && p.kind == 1 && (sx || sy) && row_tiles * tile_w >= 2048 && sx + w <= p.width &&
++      sy < p.height && sy + h - p.height <= 32) {
++    h = p.height - sy;
++    box_ok = true;
++  }
 +  // (ufc3 gpu_owned_atlas_keep, the general rule: a copy that reads pixels its pass never wrote - a pass that started without a clear - would read our
 +  // defined start (transparent black) where the console reads the EDRAM's older bytes. Those pixels come from the surface's other passes first, the
 +  // newest on top - see OwnedAtlasFillUndrawn. No other pass of the surface: nothing changes.)
