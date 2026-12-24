@@ -8297,10 +8297,10 @@ index 9d2a8485..330329e1 100644
    // uintmax_t to ensure uint64_t and pointer alignment of all structures.
 diff --git a/include/rex/graphics/vulkan/native/native_renderer.h b/include/rex/graphics/vulkan/native/native_renderer.h
 new file mode 100644
-index 00000000..ab81cc7c
+index 00000000..21f14f0a
 --- /dev/null
 +++ b/include/rex/graphics/vulkan/native/native_renderer.h
-@@ -0,0 +1,3525 @@
+@@ -0,0 +1,3535 @@
 +#pragma once
 +/**
 + * The native renderer (wwe2k14 patch, Session 38).
@@ -8435,6 +8435,7 @@ index 00000000..ab81cc7c
 +  uint32_t blend_control = 0;  // RB_BLENDCONTROL0
 +  float blend_constants[4] = {};  // RB_BLEND_RED .. ALPHA
 +  uint32_t color_mask_all = 0;    // all four render targets' write masks (4 bits each)
++  uint32_t color_info1 = 0, blend_control1 = 0;  // ufc3 (gpu_owned_mrt_second_target): RB_COLOR1_INFO, RB_BLENDCONTROL1
 +  bool occlusion_query = false;   // a guest occlusion query is counting samples
 +  bool owned = false;             // replacing frame: the native renderer draws it, the emulated draw call is skipped
 +  // Session 40: the native pipeline Claim made for it (Flush draws with it, no second lookup).
@@ -8565,6 +8566,10 @@ index 00000000..ab81cc7c
 +// EnsurePostObjects: the cvar, and the format a blendable, sampled colour target on this device). Off: TruthClass is 2K14's.
 +inline constexpr uint32_t kOwnedFloatClass = 4;
 +inline bool g_owned_float_class = false;
++// ufc3: how the last copy's ResolveInfo was made - its exponent bias already holds the 2^5 of a 16-bit surface's -32..32 (IsFixedRGBA16TruncatedToMinus1To1).
++inline bool g_owned_rgba16_truncated = true;
++// ufc3 (gpu_owned_mrt_second_target, owned_copy.cpp): a k_16_16_16_16 copy scaled by an exponent bias, or into a float texture.
++bool OwnedWideCopy(const draw_util::ResolveInfo& info, uint32_t kind);
 +
 +class NativeRenderer {
 + public:
@@ -11465,6 +11470,11 @@ index 00000000..ab81cc7c
 + private:
 +  bool OwnedClaimRepeat(Draw& draw);
 +  void OwnedEnter(const Draw& draw);
++  // ufc3 (gpu_owned_mrt_second_target, owned_entry.cpp): a two-target draw's second output, drawn as a pass of its own surface before the first copy from it.
++  void OwnedSecondTargetNote(const Draw& draw);
++  void OwnedSecondTargetFlush();
++  std::vector<Draw> owned_second_target_;
++  uint64_t owned_second_target_frame_ = 0;
 +  void OwnedCountUnprovenStencil(const Draw& draw);  // (Session 92: census only)
 +  // (Session 87, gpu_native_owned_frame_depth_clear_pend: a depth-only clear of a depth surface no owned pass has is PENDING - not run in the
 +  // truth path as a pass of its own. It runs there (the saved draw replayed) only if something consults that depth first within the
@@ -12318,10 +12328,20 @@ index 34f70337..2e178ae0 100644
  
    bool depth_unorm24_vulkan_format_supported_ = false;
 diff --git a/include/rex/graphics/vulkan/shader.h b/include/rex/graphics/vulkan/shader.h
-index 28e87e3f..bb6cc9da 100644
+index 28e87e3f..a8d16b8e 100644
 --- a/include/rex/graphics/vulkan/shader.h
 +++ b/include/rex/graphics/vulkan/shader.h
-@@ -51,6 +51,15 @@ class VulkanShader : public SpirvShader {
+@@ -18,6 +18,9 @@
+ 
+ namespace rex::graphics::vulkan {
+ 
++// ufc3 (gpu_owned_mrt_second_target): the variant of a pixel shader's module whose output 1 is at location 0 (and output 0 at 1), for a pixel shader that writes both; VK_NULL_HANDLE: none.
++VkShaderModule SecondTargetModule(VkShaderModule module);
++
+ class VulkanShader : public SpirvShader {
+  public:
+   class VulkanTranslation : public SpirvTranslation {
+@@ -51,6 +54,15 @@ class VulkanShader : public SpirvShader {
    void SetTextureBindingLayoutUserUID(size_t uid) { texture_binding_layout_user_uid_ = uid; }
    void SetSamplerBindingLayoutUserUID(size_t uid) { sampler_binding_layout_user_uid_ = uid; }
  
@@ -67627,7 +67647,7 @@ index 3027dc8e..8ec3e930 100644
 +
  }  // namespace rex::graphics
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 001f36b9..a3e020ab 100644
+index 001f36b9..af13ba16 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -9,31 +9,81 @@
@@ -70655,7 +70675,7 @@ index 001f36b9..a3e020ab 100644
  void VulkanCommandProcessor::SparseBindBuffer(VkBuffer buffer, uint32_t bind_count,
                                                const VkSparseMemoryBind* binds,
                                                VkPipelineStageFlags wait_stage_mask) {
-@@ -2269,4559 +4926,18062 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
+@@ -2269,4559 +4926,18064 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
    gamma_ramp_pwl_current_frame_ = UINT32_MAX;
  }
  
@@ -74689,6 +74709,8 @@ index 001f36b9..a3e020ab 100644
 +  draw.occlusion_query = active_occlusion_query_.valid;
 +  draw.surface_info = regs.Get<reg::RB_SURFACE_INFO>().value;
 +  draw.color_info = regs[XE_GPU_REG_RB_COLOR_INFO];
++  draw.color_info1 = regs[XE_GPU_REG_RB_COLOR1_INFO];
++  draw.blend_control1 = regs[XE_GPU_REG_RB_BLENDCONTROL1];
 +  draw.depth_info = regs[XE_GPU_REG_RB_DEPTH_INFO];
 +  draw.vertex_count = primitive.host_draw_vertex_count;  // IssueDraw sets 0 for draws it leaves out
 +  draw.screen_space =
@@ -94561,7 +94583,7 @@ index 00000000..1cf0e347
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/native/d3d_copy_records.cpp b/src/graphics/vulkan/native/d3d_copy_records.cpp
 new file mode 100644
-index 00000000..62d1218b
+index 00000000..dde4bec0
 --- /dev/null
 +++ b/src/graphics/vulkan/native/d3d_copy_records.cpp
 @@ -0,0 +1,659 @@
@@ -94971,7 +94993,7 @@ index 00000000..62d1218b
 +  const uint32_t sx = rtc.draw_resolution_scale_x(), sy = rtc.draw_resolution_scale_y();
 +  draw_util::ResolveInfo info;
 +  if (!draw_util::GetResolveInfoFromInput(in, sx, sy, rtc.IsFixedRG16TruncatedToMinus1To1(),
-+                                          rtc.IsFixedRGBA16TruncatedToMinus1To1(), info)) {
++                                          native::g_owned_rgba16_truncated = rtc.IsFixedRGBA16TruncatedToMinus1To1(), info)) {
 +    ++g_census.resolves_empty;  // (nothing to copy or clear: as the library's own resolve of an empty rectangle)
 +    return true;
 +  }
@@ -117481,10 +117503,10 @@ index 00000000..9acdf2f6
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_claim.cpp b/src/graphics/vulkan/native/owned_claim.cpp
 new file mode 100644
-index 00000000..8f24e375
+index 00000000..1fd3e1df
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_claim.cpp
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,180 @@
 +// wwe2k14 patch (Session 92, M2d, Part 2): what the owned entry (owned_entry.cpp) and the command processor still take from the truth claim code - moved out of
 +// native_truth.cpp UNCHANGED so that the truth path can be compiled out (REX_TRUE_NATIVE_ONLY): the claim's reasons (a draw our pipelines cannot take), the repeat / lean
 +// claim shortcuts (their latch branch calls the owned claims), the draw's rectangle, and the cover / bounds wants.
@@ -117504,6 +117526,9 @@ index 00000000..8f24e375
 +REXCVAR_DEFINE_BOOL(gpu_owned_mrt_first_target, false, "GPU/Native",
 +                    "ufc3 patch (owned surfaces): a draw writing several render targets is drawn into target 0 alone (the others' outputs discarded) instead "
 +                    "of being refused ('other targets') and dropped. Off = 2K14");
++REXCVAR_DEFINE_BOOL(gpu_owned_mrt_second_target, false, "GPU/Native",
++                    "ufc3 patch (with gpu_owned_mrt_first_target): the second output of a two-target k_16_16_16_16 draw is drawn too, as a pass of its own surface, and the "
++                    "k_16_16_16_16 copies with an exponent bias or into k_32_32_32_32_FLOAT are written into memory - the game's DXT5 compressor of the career / created fighters. Off = dropped");
 +REXCVAR_DECLARE(std::string, gpu_native_truth_bounds_vs);
 +REXCVAR_DECLARE(int32_t, gpu_native_truth_debug_draws);
 +REXCVAR_DECLARE(bool, gpu_d3d_typed_lean_bind);  // (Session 94, B7: defined in owned_front_draw.cpp)
@@ -117664,10 +117689,10 @@ index 00000000..8f24e375
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_copy.cpp b/src/graphics/vulkan/native/owned_copy.cpp
 new file mode 100644
-index 00000000..b69c8c77
+index 00000000..1e1056d1
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_copy.cpp
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,662 @@
 +// wwe2k14 patch (Session 82, the owned match frame, P0): the extension point for the copies of an owned pass the base
 +// cases (OwnedTakeResolve: a whole copy served from our image or filled into a 16-bit page image, a rectangle into a
 +// page of ours) do not take - page images of other formats, depth pages, dead copies, write-back. A later piece defines
@@ -117700,6 +117725,8 @@ index 00000000..b69c8c77
 +
 +REXCVAR_DEFINE_INT32(gpu_native_owned_writeback_verify, 0, "GPU/Native",
 +                     "Session 90 (Q, diagnosis): 1 = the 8888 write-back forces alpha 255 (is the garbled attire an alpha difference?)");
++
++REXCVAR_DECLARE(bool, gpu_owned_mrt_second_target);
 +
 +namespace rex::graphics::vulkan::native {
 +
@@ -117875,6 +117902,17 @@ index 00000000..b69c8c77
 +  return o.depth_fill_set;
 +}
 +
++bool OwnedWideCopy(const draw_util::ResolveInfo& info, uint32_t kind) {
++  const reg::RB_COPY_DEST_INFO d = info.copy_dest_info;
++  if (!REXCVAR_GET(gpu_owned_mrt_second_target) || kind != 2 || info.IsCopyingDepth() || d.copy_dest_swap || d.copy_dest_array ||
++      xenos::ColorRenderTargetFormat(uint32_t(info.color_edram_info.format)) != xenos::ColorRenderTargetFormat::k_16_16_16_16) {
++    return false;
++  }
++  if (d.copy_dest_format == xenos::ColorFormat::k_32_32_32_32_FLOAT) return true;
++  const int32_t own_bias = g_owned_rgba16_truncated ? 5 : 0;
++  return d.copy_dest_format == xenos::ColorFormat::k_16_16_16_16 && int32_t(d.copy_dest_exp_bias) != 0 && int32_t(d.copy_dest_exp_bias) != own_bias;
++}
++
 +bool NativeRenderer::OwnedWbPlan(const draw_util::ResolveInfo& info, uint32_t sx, uint32_t sy, uint32_t w, uint32_t h, uint32_t gap,
 +                                 bool front, std::string& why) {
 +  // The write-back of a colour copy of the pending pass (OwnedTakeResolve: the shape is a plain copy of a rectangle of the pass's box, the
@@ -117901,6 +117939,12 @@ index 00000000..b69c8c77
 +    // unorm. The k_8 writer with mode bit 32: the SNORM texel times 32.)
 +    mode = 4u | 32u;
 +    path = scaled ? 3u : 2u;
++  } else if (OwnedWideCopy(info, p.kind)) {
++    // (ufc3 gpu_owned_mrt_second_target: the surface's value times 2^bias, as 16-bit numbers or floats - full 1x writer modes 7 / 8)
++    if (scaled) return no("biased 16-bit copy at a resolution scale");
++    path = 2;
++    const int32_t exponent = int32_t(d.copy_dest_exp_bias) + (g_owned_rgba16_truncated ? 0 : 5);
++    mode = (d.copy_dest_format == xenos::ColorFormat::k_32_32_32_32_FLOAT ? 8u : 7u) | ((uint32_t(exponent) & 0xFFu) << 8) | (uint32_t(d.copy_dest_number) << 16);
 +  } else if (p.kind == 2) {
 +    path = 3;
 +    mode = d.copy_dest_format == xenos::ColorFormat::k_16_16 ? 1u : 3u;
@@ -118205,7 +118249,7 @@ index 00000000..b69c8c77
 +    pc[7] = dest_y0;
 +    pc[8] = dest_pitch;
 +    pc[9] = endian;
-+    const uint32_t per = (wb.mode & 15u) == 4u ? 4u : 2u;
++    const uint32_t per = (wb.mode & 15u) == 4u ? 4u : (wb.mode & 15u) >= 7u ? 1u : 2u;
 +    dispatch_x = ((wb.w + per - 1) / per + 7) / 8;
 +    dispatch_y = (wb.h + 7) / 8;
 +  } else if (wb.path == 3) {
@@ -119135,10 +119179,10 @@ index 00000000..e155145d
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_entry.cpp b/src/graphics/vulkan/native/owned_entry.cpp
 new file mode 100644
-index 00000000..2b83e0c6
+index 00000000..2ef41b68
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_entry.cpp
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,301 @@
 +// wwe2k14 patch (Session 92, M2b; docs\native\d3d\S92_M2_DESIGN.md sections 2.2, 2.3 and 3 "M2b", contract docs\native\d3d\S92_M2BC_CONTRACT.md):
 +// the owned entry and the surface registry of the owned-only latch (gpu_native_owned_only, owned_steps.cpp).
 +//
@@ -119160,6 +119204,7 @@ index 00000000..2b83e0c6
 +
 +#include <rex/cvar.h>
 +#include <rex/graphics/vulkan/command_processor.h>
++#include <rex/graphics/vulkan/shader.h>
 +#include <rex/logging.h>
 +
 +#include "owned_front_draw.h"
@@ -119172,6 +119217,8 @@ index 00000000..2b83e0c6
 +REXCVAR_DECLARE(bool, gpu_native_truth_pipeline_wait_offscreen);
 +REXCVAR_DECLARE(int32_t, gpu_native_truth_pipeline_skip_min_pitch);
 +REXCVAR_DECLARE(int32_t, gpu_native_truth_pipeline_skip_max_pitch);
++
++REXCVAR_DECLARE(bool, gpu_owned_mrt_second_target);
 +
 +namespace rex::graphics::vulkan::native {
 +
@@ -119392,8 +119439,48 @@ index 00000000..2b83e0c6
 +  // flag set (else a repeat of THIS draw would add an instance to the earlier, unrelated draw). OwnedRecord sets it again for
 +  // a recorded instanceable draw. Gated so the off path is unchanged (mirrors native_truth.cpp's clear at its draw start).
 +  if (shader_swap::InstanceWorldLatched()) truth_last_recorded_ = false;
-+  if (!draw.claim_refused && OwnedTakeDraw(draw)) return;
++  if (!draw.claim_refused && OwnedTakeDraw(draw)) {
++    if (draw.color_mask_all & 0xF0) OwnedSecondTargetNote(draw);
++    return;
++  }
 +  OwnedDropDraw(draw);
++}
++
++// ufc3 (gpu_owned_mrt_second_target). The game compresses the skin and attire of career / created fighters to DXT5 on the GPU: one draw writes the alpha half
++// of every block into target 0 and the colour half into target 1, both are copied out and a second draw joins them. An owned pass has one colour image, so the
++// draw is kept and drawn again - with its shader's output 1 at location 0 - into a pass of target 1's surface, just before the first copy from it.
++void NativeRenderer::OwnedSecondTargetNote(const Draw& draw) {
++  if (!REXCVAR_GET(gpu_owned_mrt_second_target) || draw.fast_clear || ((draw.color_info >> 16) & 0xF) != 5 || ((draw.color_info1 >> 16) & 0xF) != 5) return;
++  if (owned_second_target_frame_ != frame_) owned_second_target_.clear();  // (never copied: its descriptors are gone)
++  owned_second_target_frame_ = frame_;
++  if (owned_second_target_.size() >= 256) return;
++  const VkShaderModule module = SecondTargetModule(draw.pixel_shader);
++  if (module == VK_NULL_HANDLE) return;
++  Draw& d = owned_second_target_.emplace_back(draw);
++  d.pixel_shader = module;
++  d.color_info = draw.color_info1;
++  d.blend_control = draw.blend_control1;
++  d.color_mask_all = d.color_write_mask = (draw.color_mask_all >> 4) & 0xF;
++  d.pipeline = VK_NULL_HANDLE;
++  d.no_store = true;  // (a stored record would be rebuilt with the shader's own module)
++}
++
++void NativeRenderer::OwnedSecondTargetFlush() {
++  if (owned_second_target_.empty()) return;
++  std::vector<Draw> draws = std::move(owned_second_target_);
++  owned_second_target_.clear();
++  if (owned_second_target_frame_ != frame_) return;
++  size_t taken = 0;
++  for (Draw& d : draws) {
++    OwnedClaim(d);
++    if (!d.claim_refused && OwnedTakeDraw(d)) ++taken;
++  }
++  static uint32_t logged = 0;
++  if (taken != draws.size() && logged < 8) {
++    ++logged;
++    REXGPU_WARN("[ufc3] frame {}: {} of {} second-target draws not drawn (base {} pitch {})", frame_, draws.size() - taken, draws.size(), draws[0].color_info & 0xFFF,
++                draws[0].surface_info & 0x3FFF);
++  }
 +}
 +
 +}  // namespace rex::graphics::vulkan::native
@@ -121162,10 +121249,10 @@ index 00000000..821e1eae
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/native/owned_front_draw.cpp b/src/graphics/vulkan/native/owned_front_draw.cpp
 new file mode 100644
-index 00000000..f1afd0b9
+index 00000000..df067bb7
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_front_draw.cpp
-@@ -0,0 +1,3255 @@
+@@ -0,0 +1,3257 @@
 +// wwe2k14 patch (Session 92, M4b; docs\native\d3d\S92_M3_M5_DESIGN.md section 2, contract S92_M4B_CONTRACT.md): the draw description from the
 +// record decoder's typed state, as a SHADOW (owned_front_draw.h).
 +//
@@ -121902,6 +121989,8 @@ index 00000000..f1afd0b9
 +    d.occlusion_query = cp.active_occlusion_query_.valid;
 +    d.surface_info = s.surface_info.value;
 +    d.color_info = s.color_info[0].value;
++    d.color_info1 = s.color_info[1].value;
++    d.blend_control1 = s.blend[1].value;
 +    d.depth_info = s.depth_info.value;
 +    d.vertex_count = primitive.host_draw_vertex_count;
 +    d.screen_space = s.draw_initiator.prim_type == xenos::PrimitiveType::kRectangleList || !s.vte_cntl.vport_x_scale_ena;
@@ -134427,10 +134516,10 @@ index 00000000..06e8081c
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_steps.cpp b/src/graphics/vulkan/native/owned_steps.cpp
 new file mode 100644
-index 00000000..96645e61
+index 00000000..40b620ae
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_steps.cpp
-@@ -0,0 +1,9274 @@
+@@ -0,0 +1,9278 @@
 +// wwe2k14 patch (Session 80, OWN_RENDERER_PLAN.md "The shadows" step 2; gpu_native_own_steps). Owned steps: a pass of
 +// the 360's frame whose output is only ever read through its copy, drawn into an exact-size image of ours instead of
 +// the truth images. On the console such a draw goes into an EDRAM surface laid out in 80-pixel tiles (a 256x256
@@ -134865,6 +134954,8 @@ index 00000000..96645e61
 +namespace rex::graphics::vulkan {
 +extern uint64_t g_draw_rec_generation;  // (Session 95, r3cmd: draw_record.h)
 +}
++REXCVAR_DECLARE(bool, gpu_owned_mrt_second_target);
++
 +namespace rex::graphics::vulkan::native {
 +// Session 95 (r3gpu): the pass log's shader census: per owned render pass, draws and index count per vertex / pixel shader pair ([native][passdraws]; only while gpu_native_truth_pass_log runs).
 +namespace {
@@ -140037,6 +140128,7 @@ index 00000000..96645e61
 +  g_drop_note.clear();  // (Session 92, M2c)
 +  owned_wb_planned_ = false;
 +  owned_replay_reason_ = 0;
++  if (!info.IsCopyingDepth() && info.rb_copy_control.copy_src_select != 0) OwnedSecondTargetFlush();  // (ufc3: the copied target's draws first)
 +  const bool taken = OwnedTakeResolveInner(info, copy_known);
 +  owned_replay_reason_ = 0;
 +  if (tex_trace::Active()) {  // (ufc3 diagnostic)
@@ -140677,7 +140769,7 @@ index 00000000..96645e61
 +    }
 +    wb_depth = false;
 +  }
-+  if (!copy_known || info.IsCopyingDepth() || info.rb_copy_control.copy_src_select != 0 ||
++  if (!copy_known || info.IsCopyingDepth() || (info.rb_copy_control.copy_src_select != 0 && !REXCVAR_GET(gpu_owned_mrt_second_target)) ||
 +      REXCVAR_GET(gpu_native_own_steps_debug_replay)) {
 +    if (reads_back && info.IsCopyingDepth()) owned_replay_reason_ = kOwnedReasonReadback;
 +    return OWNED_LOSE(front, true, !reads_back);
@@ -140815,10 +140907,11 @@ index 00000000..96645e61
 +                              d.copy_dest_format == xenos::ColorFormat::k_8 && !d.copy_dest_swap;
 +    const bool conv_565 = REXCVAR_GET(gpu_owned_wb_565) && p.kind == 1 && src_format == xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
 +                          d.copy_dest_format == xenos::ColorFormat::k_5_6_5;  // (ufc3: RGBA8 into a k_5_6_5 texture - the 256x256 copy)
-+    if (REXCVAR_GET(gpu_owned_wb_convert) && OwnedOnly() && !format_ok && !front && (conv_16_to_8 || conv_565) && !p.half && !p.dres &&
++    const bool conv_wide = OwnedWideCopy(info, p.kind);  // (ufc3 gpu_owned_mrt_second_target)
++    if (REXCVAR_GET(gpu_owned_wb_convert) && OwnedOnly() && !front && (conv_wide || (!format_ok && (conv_16_to_8 || conv_565))) && !p.half && !p.dres &&
 +        bool(info.color_edram_info.format_is_64bpp) == p.is_64bpp &&
 +        info.color_edram_info.pitch_tiles == row_tiles && uint32_t(info.color_original_base) == p.base &&
-+        info.color_edram_info.msaa_samples == xenos::MsaaSamples::k1X && w && h && box_ok && !d.copy_dest_exp_bias && !d.copy_dest_array) {
++        info.color_edram_info.msaa_samples == xenos::MsaaSamples::k1X && w && h && box_ok && (conv_wide || !d.copy_dest_exp_bias) && !d.copy_dest_array) {
 +      uint32_t conv_sx = 1, conv_sy = 1;
 +      command_processor_.NativeResolutionScale(conv_sx, conv_sy);
 +      const uint32_t conv_gap = info.color_edram_info.fill_half_pixel_offset ? (conv_sx / 2) | ((conv_sy / 2) << 8) : 0u;
@@ -140835,7 +140928,7 @@ index 00000000..96645e61
 +        ++conv_done;
 +        if (conv_done <= 8 || (conv_done & (conv_done - 1)) == 0) {
 +          REXGPU_INFO("[native][owned-only] frame {}: converted copy #{} written back (gpu_owned_wb_convert): {}x{} at {},{} of the class {} pass base {} pitch {} -> {} page 0x{:05X}",
-+                      frame_, conv_done, w, h, sx, sy, p.kind, p.base, p.pitch_tiles, conv_565 ? "k_5_6_5" : "k_8", page);
++                      frame_, conv_done, w, h, sx, sy, p.kind, p.base, p.pitch_tiles, conv_wide ? "biased / float" : conv_565 ? "k_5_6_5" : "k_8", page);
 +        }
 +        return true;
 +      }
@@ -144174,10 +144267,10 @@ index 00000000..1708b2ad
 +}  // namespace rex::graphics::vulkan::native
 diff --git a/src/graphics/vulkan/native/owned_wb_shaders.h b/src/graphics/vulkan/native/owned_wb_shaders.h
 new file mode 100644
-index 00000000..955d0416
+index 00000000..4ec3f081
 --- /dev/null
 +++ b/src/graphics/vulkan/native/owned_wb_shaders.h
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,419 @@
 +#pragma once
 +// wwe2k14 patch (Session 92, M2d, Part 2): the write-back's compute shader sources, moved out of native_truth.cpp unchanged (the truth path and the owned write-back both
 +// build their pipelines from them; the owned file is owned_wb_objects.cpp). Docs: docs\native\d3d\S92_M2_DESIGN.md section 3 (M2d).
@@ -144538,6 +144631,27 @@ index 00000000..955d0416
 +void main() {
 +  uvec2 g = gl_GlobalInvocationID.xy;
 +  uint mode = c.mode & 15u;
++  if (mode == 7u || mode == 8u) {
++    // ufc3 gpu_owned_mrt_second_target: a k_16_16_16_16 surface (its SNORM image) times 2^(mode bits 8-15, signed) into k_16_16_16_16 (7; bits 16-18 the
++    // number format) or k_32_32_32_32_FLOAT (8), one texel an invocation. Rounded to nearest: the surface holds n / 1024 * 32767 / 32, not n.
++    if (g.x >= c.width || g.y >= c.height) return;
++    vec4 stored = round(clamp(texelFetch(source, ivec2(uvec2(c.origin_x, c.origin_y) + g), 0), -1.0, 1.0) * 32767.0);
++    precise vec4 v = (stored / 32767.0) * exp2(float(bitfieldExtract(int(c.mode), 8, 8)));
++    uint at = (c.dest_base + uint(XeTextureTiledOffset2D(ivec2(int(c.dest_x0 + g.x), int(c.dest_y0 + g.y)), c.pitch, mode == 8u ? 4u : 3u))) >> 2u;
++    if (mode == 8u) {
++      for (uint k = 0u; k < 4u; ++k) dest[at + k] = XeEndianSwap32(floatBitsToUint(v[k]), c.endian);
++      return;
++    }
++    uint number = (c.mode >> 16) & 7u;
++    ivec4 n = number == 3u   ? ivec4(round(clamp(v, -32768.0, 32767.0)))
++              : number == 2u ? ivec4(round(clamp(v, 0.0, 65535.0)))
++              : number == 1u ? ivec4(round(clamp(v, -1.0, 1.0) * 32767.0))
++                             : ivec4(round(clamp(v, 0.0, 1.0) * 65535.0));
++    uvec4 b = uvec4(n) & 0xFFFFu;
++    dest[at] = XeEndianSwap32(b.r | (b.g << 16), c.endian);
++    dest[at + 1u] = XeEndianSwap32(b.b | (b.a << 16), c.endian);
++    return;
++  }
 +  uint per = mode == 4u ? 4u : 2u;
 +  if (g.x * per >= c.width || g.y >= c.height) return;
 +  uint value = 0u;
@@ -152396,10 +152510,10 @@ index 00000000..064d2210
 +
 +}  // namespace rex::graphics::vulkan::s58
 diff --git a/src/graphics/vulkan/shader.cpp b/src/graphics/vulkan/shader.cpp
-index c2805b2e..18e4cc56 100644
+index c2805b2e..0ffa5073 100644
 --- a/src/graphics/vulkan/shader.cpp
 +++ b/src/graphics/vulkan/shader.cpp
-@@ -9,15 +9,281 @@
+@@ -9,19 +9,330 @@
   * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
   */
  
@@ -152678,10 +152792,59 @@ index c2805b2e..18e4cc56 100644
 +}
 +}  // namespace spirv_opt_store
 +
++namespace {
++// ufc3 (gpu_owned_mrt_second_target): modules are made on worker threads too.
++std::mutex g_second_target_mutex;
++std::unordered_map<VkShaderModule, VkShaderModule> g_second_target_modules;
++
++// The code with the locations 0 and 1 of its output variables exchanged; empty: it does not have both.
++std::vector<uint32_t> SwapOutputs01(const uint32_t* code, size_t count) {
++  std::vector<uint32_t> out(code, code + count);
++  std::unordered_set<uint32_t> outputs;
++  const auto each = [&](const auto& visit) {
++    for (size_t i = 5; i < count;) {
++      const uint32_t words = out[i] >> 16;
++      if (!words || i + words > count) return;
++      visit(out[i] & 0xFFFF, &out[i], words);
++      i += words;
++    }
++  };
++  each([&](uint32_t op, uint32_t* w, uint32_t words) {
++    if (op == 59 && words >= 4 && w[3] == 3) outputs.insert(w[2]);  // OpVariable, Output
++  });
++  uint32_t found = 0;
++  each([&](uint32_t op, uint32_t* w, uint32_t words) {
++    if (op != 71 || words != 4 || w[2] != 30 || w[3] > 1 || !outputs.count(w[1])) return;  // OpDecorate Location
++    found |= 1u << w[3];
++    w[3] ^= 1u;
++  });
++  if (found != 3) out.clear();
++  return out;
++}
++}  // namespace
++
++VkShaderModule SecondTargetModule(VkShaderModule module) {
++  std::lock_guard<std::mutex> lock(g_second_target_mutex);
++  const auto it = g_second_target_modules.find(module);
++  return it != g_second_target_modules.end() ? it->second : VK_NULL_HANDLE;
++}
++
  VulkanShader::VulkanTranslation::~VulkanTranslation() {
    if (shader_module_) {
      const ui::vulkan::VulkanDevice* const vulkan_device =
-@@ -42,6 +308,72 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
+         static_cast<const VulkanShader&>(shader()).vulkan_device_;
++    {
++      std::lock_guard<std::mutex> lock(g_second_target_mutex);
++      const auto it = g_second_target_modules.find(shader_module_);
++      if (it != g_second_target_modules.end()) {
++        vulkan_device->functions().vkDestroyShaderModule(vulkan_device->device(), it->second, nullptr);
++        g_second_target_modules.erase(it);
++      }
++    }
+     vulkan_device->functions().vkDestroyShaderModule(vulkan_device->device(), shader_module_,
+                                                      nullptr);
+   }
+@@ -42,6 +353,72 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
    shader_module_create_info.flags = 0;
    shader_module_create_info.codeSize = translated_binary().size();
    shader_module_create_info.pCode = reinterpret_cast<const uint32_t*>(translated_binary().data());
@@ -152754,10 +152917,26 @@ index c2805b2e..18e4cc56 100644
    if (vulkan_device->functions().vkCreateShaderModule(vulkan_device->device(),
                                                        &shader_module_create_info, nullptr,
                                                        &shader_module_) != VK_SUCCESS) {
-@@ -52,6 +384,16 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
+@@ -52,6 +429,32 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
      MakeInvalid();
      return VK_NULL_HANDLE;
    }
++  if (shader().type() == xenos::ShaderType::kPixel && (shader().writes_color_targets() & 3) == 3) {
++    // ufc3 (gpu_owned_mrt_second_target): the variant the second target's pass is drawn with (three shaders of the game).
++    const std::vector<uint32_t> swapped = SwapOutputs01(shader_module_create_info.pCode, shader_module_create_info.codeSize / 4);
++    VkShaderModule second = VK_NULL_HANDLE;
++    if (!swapped.empty()) {
++      VkShaderModuleCreateInfo second_info = shader_module_create_info;
++      second_info.pCode = swapped.data();
++      if (vulkan_device->functions().vkCreateShaderModule(vulkan_device->device(), &second_info, nullptr, &second) != VK_SUCCESS) second = VK_NULL_HANDLE;
++    }
++    if (second != VK_NULL_HANDLE) {
++      std::lock_guard<std::mutex> lock(g_second_target_mutex);
++      g_second_target_modules[shader_module_] = second;
++    } else {
++      REXGPU_WARN("[ufc3] pixel shader {:016X}: no module for its second target", shader().ucode_data_hash());
++    }
++  }
 +  // ufc3 patch (2026-12-23, RAM): the driver has its own copy now; every translation kept its SPIR-V for the whole run.
 +  if (REXCVAR_GET(vulkan_release_spirv) && REXCVAR_GET(dump_shaders).empty()) {
 +    static std::atomic<uint64_t> freed_bytes{0};

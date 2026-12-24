@@ -136,6 +136,8 @@ inline void ApplyGameConstants() {
   SetIfDefault("gpu_owned_cube_any_start", "true");
   SetIfDefault("gpu_d3d_resolve_clear_keep_pass", "true");
   SetIfDefault("gpu_owned_mrt_first_target", "true");
+  // Career / created fighters: the DXT5 compressor's second output (the colour half of every block) and its scaled copies - else the skin is black or old memory.
+  SetIfDefault("gpu_owned_mrt_second_target", "true");
   // Batch 4 (run_tn7): D24S8 depth copies into k_24_8 textures served as our depth image (shadow / depth-based terms); RGBA8 -> k_5_6_5 copies
   // written back.
   SetIfDefault("gpu_owned_depth_copy_unorm", "true");
